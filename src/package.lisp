@@ -1,5 +1,49 @@
 (defpackage #:dns-protocol
   (:use #:cl)
-  (:nicknames #:stack-dns))
+  (:nicknames #:stack-dns)
+  (:export
+   ;; conditions
+   #:dns-error #:dns-error-message #:dns-error-name #:dns-error-rr-type #:dns-error-cause
+   #:dns-syntax-error
+   #:dns-format-error #:dns-format-error-offset
+   #:dns-response-error #:dns-response-error-rcode #:dns-response-error-response
+   #:dns-name-error #:dns-server-failure #:dns-refused
+   #:dns-no-answer #:dns-no-answer-response
+   #:dns-timeout #:dns-timeout-seconds
+   #:dns-no-nameservers #:dns-no-nameservers-errors
+   #:retry
+   ;; codes
+   #:rr-type-code #:rr-type-keyword #:rr-type-text
+   #:rr-class-code #:rr-class-keyword #:rr-class-text
+   #:rcode-code #:rcode-keyword #:opcode-code #:opcode-keyword
+   ;; names
+   #:name-labels #:labels-name #:name-text #:normalize-name #:name-equal #:reverse-name
+   ;; records
+   #:dns-record #:record-name #:record-type #:record-class #:record-ttl
+   #:a-record #:aaaa-record #:record-address
+   #:name-record #:ns-record #:cname-record #:ptr-record #:record-target
+   #:mx-record #:mx-preference #:mx-exchange
+   #:txt-record #:txt-data #:txt-strings #:txt-text
+   #:srv-record #:srv-priority #:srv-weight #:srv-port #:srv-target
+   #:soa-record #:soa-mname #:soa-rname #:soa-serial #:soa-refresh #:soa-retry
+   #:soa-expire #:soa-minimum
+   #:generic-record #:record-data
+   #:make-record #:rdata-text #:record-text
+   ;; messages
+   #:dns-question #:make-dns-question #:dns-question-name #:dns-question-type
+   #:dns-question-class
+   #:dns-edns #:make-dns-edns #:dns-edns-version #:dns-edns-udp-size
+   #:dns-edns-dnssec-ok #:dns-edns-flags #:dns-edns-options
+   #:dns-message #:make-dns-message #:copy-dns-message
+   #:dns-message-id #:dns-message-qr #:dns-message-opcode #:dns-message-aa
+   #:dns-message-tc #:dns-message-rd #:dns-message-ra #:dns-message-ad
+   #:dns-message-cd #:dns-message-rcode #:dns-message-questions
+   #:dns-message-answers #:dns-message-authority #:dns-message-additional
+   #:dns-message-edns
+   #:make-query #:random-message-id #:message-text
+   #:encode-message #:decode-message
+   ;; resolving
+   #:dns-resolver #:*dns-resolver* #:resolver-query #:resolver-candidate-names
+   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records))
 
 (in-package #:dns-protocol)
