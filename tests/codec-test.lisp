@@ -1,0 +1,75 @@
+(in-package #:dns-protocol/tests)
+
+(defun round-trip (message)
+  (decode-message (encode-message message)))
+
+(deftest query-encoding
+  (let* ((q (make-query "example.com" :a :id 1))
+         (wire (encode-message q)))
+    ;; same octets dnspython writes for make_query("example.com", "A", use_edns=0, payload=1232)
+    (ok (string= (octets-hex wire)
+                 "000101000001000000000001076578616d706c6503636f6d000001000100002904d0000000000000"))
+    (let ((back (decode-message wire)))
+      (ok (= 1 (dns-message-id back)))
+      (ok (dns-message-rd back))
+      (ok (= 1232 (dns-edns-udp-size (dns-message-edns back))))
+      (ok (eq :a (dns-question-type (first (dns-message-questions back))))))))
+
+(deftest record-round-trip
+  (let* ((records (list (make-record :a "example.com" :ttl 60 :address "192.0.2.1")
+                        (make-record :aaaa "example.com" :ttl 60 :address "2001:db8::1")
+                        (make-record :mx "example.com" :ttl 300 :preference 10
+                                                       :exchange "mail.example.com")
+                        (make-record :txt "example.com" :data '("v=spf1 -all" "two"))
+                        (make-record :srv "_sip._tcp.example.com" :priority 1 :weight 2
+                                                                   :port 5060 :target "sip.example.com")
+                        (make-record :cname "www.example.com" :target "example.com")
+                        (make-record :ptr "1.2.0.192.in-addr.arpa" :target "host.example.com")
+                        (make-record :ns "example.com" :target "ns1.example.com")
+                        (make-record :soa "example.com" :mname "ns1.example.com"
+                                                        :rname "hostmaster.example.com" :serial 1
+                                                        :refresh 2 :retry 3 :expire 4 :minimum 5)
+                        (make-record 4242 "example.com" :data #(1 2 3))))
+         (m (make-dns-message :id 77 :qr t :ra t :answers records
+                              :edns (make-dns-edns :options (list (cons 10 (hex-octets "0102030405060708"))))))
+         (back (round-trip m)))
+    (ok (string= (message-text back) (message-text m)))
+    (ok (equalp (dns-edns-options (dns-message-edns back))
+                (list (cons 10 (hex-octets "0102030405060708")))))
+    (ok (equal (txt-strings (fourth (dns-message-answers back))) '("v=spf1 -all" "two")))
+    (ok (string= (txt-text (fourth (dns-message-answers back))) "v=spf1 -alltwo"))
+    (ok (= 5060 (srv-port (fifth (dns-message-answers back)))))
+    (ok (string= (record-text (third records)) "example.com. 300 IN MX 10 mail.example.com."))))
+
+(deftest compression
+  (let* ((m (make-dns-message
+             :answers (loop for i below 3
+                            collect (make-record :mx "example.com" :preference i
+                                                                   :exchange "mail.example.com"))
+             :questions (list (make-dns-question "example.com" :mx))))
+         (wire (encode-message m)))
+    ;; one full copy of example.com; the rest are pointers
+    (ok (= 1 (count-subseq (hex-octets "076578616d706c6503636f6d00") wire)))
+    (ok (string= (message-text (decode-message wire)) (message-text m)))))
+
+(defun count-subseq (needle haystack)
+  (loop with n = 0 and start = 0
+        for at = (search needle haystack :start2 start)
+        while at do (incf n) (setf start (1+ at))
+        finally (return n)))
+
+(deftest srv-target-not-compressed
+  (let ((wire (encode-message
+               (make-dns-message :answers (list (make-record :srv "example.com" :priority 0 :weight 0
+                                                                                :port 1 :target "example.com"))))))
+    (ok (= 2 (count-subseq (hex-octets "076578616d706c6503636f6d00") wire)))))
+
+(deftest extended-rcode
+  (let ((m (make-dns-message :qr t :rcode :badvers :edns (make-dns-edns))))
+    (ok (eq :badvers (dns-message-rcode (round-trip m)))))
+  (ok (signals (encode-message (make-dns-message :rcode :badvers)) 'dns-syntax-error)))
+
+(deftest txt-too-long
+  (ok (signals (encode-message
+                (make-dns-message :answers (list (make-record :txt "x" :data (list (make-string 256 :initial-element #\a))))))
+               'dns-syntax-error)))

@@ -1,0 +1,121 @@
+(in-package #:dns-protocol)
+
+;;;; The resolver protocol. A backend implements RESOLVER-QUERY (one query
+;;;; message in, the response out); RESOLVE turns responses into records and
+;;;; conditions the same way for every backend.
+
+(defclass dns-resolver ()
+  ()
+  (:documentation "Base class of resolver backends."))
+
+(defvar *dns-resolver* nil
+  "The resolver RESOLVE uses by default. Loading a backend may set it.")
+
+(defgeneric resolver-query (resolver message)
+  (:documentation "Send query MESSAGE through RESOLVER. → the response DNS-MESSAGE,
+whatever its rcode. Signals DNS-TIMEOUT when nothing answered in time and
+DNS-NO-NAMESERVERS when every server failed."))
+
+(defgeneric resolver-candidate-names (resolver name)
+  (:documentation "Names to try, in order, for NAME (search list expansion).
+The default is NAME alone.")
+  (:method (resolver name)
+    (declare (ignore resolver))
+    (list name)))
+
+(defmethod resolver-query ((resolver null) message)
+  (declare (ignore message))
+  (error 'dns-error :message "no resolver: load a backend (dns-backend-stub) or bind *DNS-RESOLVER*"))
+
+(defun query (message &key (resolver *dns-resolver*))
+  "Send MESSAGE (see MAKE-QUERY) and return the raw response."
+  (resolver-query resolver message))
+
+(defparameter *max-cname-chain* 16)
+
+(defun answer-records (response name type)
+  "The records of TYPE for NAME in RESPONSE's answer section, following the
+CNAME chain from NAME. → (values records final-name)."
+  (let ((answers (dns-message-answers response))
+        (current name))
+    (loop repeat *max-cname-chain*
+          do (let ((hits (remove-if-not
+                          (lambda (r)
+                            (and (name-equal (record-name r) current)
+                                 (or (eq type :any) (eql (record-type r) type))))
+                          answers)))
+               (when hits
+                 (return-from answer-records (values hits current)))
+               (let ((cname (find-if (lambda (r)
+                                       (and (typep r 'cname-record)
+                                            (name-equal (record-name r) current)))
+                                     answers)))
+                 (if cname
+                     (setf current (record-target cname))
+                     (return-from answer-records (values '() current))))))
+    (values '() current)))
+
+(defun %rcode-condition (rcode)
+  (case rcode
+    (:nxdomain 'dns-name-error)
+    (:servfail 'dns-server-failure)
+    (:refused 'dns-refused)
+    (t 'dns-response-error)))
+
+(defun %resolve-once (resolver name type class search)
+  (let ((nxdomain nil))
+    (dolist (candidate (if search (resolver-candidate-names resolver name) (list name)))
+      (let* ((response (resolver-query resolver (make-query candidate type :class class)))
+             (rcode (dns-message-rcode response)))
+        (case rcode
+          (:noerror
+           (let ((records (answer-records response (normalize-name candidate) type)))
+             (if records
+                 (return-from %resolve-once (values records response))
+                 (error 'dns-no-answer :name candidate :rr-type type :response response))))
+          (:nxdomain (setf nxdomain response))
+          (t (error (%rcode-condition rcode) :rcode rcode :name candidate :rr-type type
+                                             :response response)))))
+    (error 'dns-name-error :name name :rr-type type :response nxdomain)))
+
+(defun resolve (name type &key (resolver *dns-resolver*) (class :in) (search t))
+  "Look up the TYPE records (:A :AAAA :MX :TXT :SRV :CNAME :PTR :NS :SOA, a
+code, or \"MX\") of NAME. CNAMEs in the answer are followed. With SEARCH the
+resolver's search list applies (as /etc/resolv.conf ndots says).
+→ (values records response).
+
+Signals DNS-NAME-ERROR (NXDOMAIN), DNS-NO-ANSWER (no records of TYPE),
+DNS-SERVER-FAILURE, DNS-REFUSED, other DNS-RESPONSE-ERRORs, DNS-TIMEOUT and
+DNS-NO-NAMESERVERS. Restarts: USE-VALUE (return the given records) and RETRY."
+  (let ((type (rr-type-keyword (rr-type-code type)))
+        (class (rr-class-keyword (rr-class-code class))))
+    (loop
+      (restart-case (return (%resolve-once resolver name type class search))
+        (use-value (records)
+          :report "Return records given instead."
+          :interactive (lambda ()
+                         (format *query-io* "Records (evaluated): ")
+                         (force-output *query-io*)
+                         (list (eval (read *query-io*))))
+          (return (values records nil)))
+        (retry ()
+          :report "Query again.")))))
+
+(defun resolve-addresses (name &key (resolver *dns-resolver*) (family nil))
+  "The IP addresses of NAME: A then AAAA records (FAMILY :IPV4 or :IPV6 for
+one). A family with no records is skipped; when neither has any,
+DNS-NO-ANSWER is signalled. → list of IP-PROTOCOL addresses."
+  (let ((types (ecase family ((nil) '(:a :aaaa)) (:ipv4 '(:a)) (:ipv6 '(:aaaa))))
+        (found '())
+        (no-answer nil))
+    (dolist (type types)
+      (handler-case
+          (setf found (append found (mapcar #'record-address
+                                            (resolve name type :resolver resolver))))
+        (dns-no-answer (c) (setf no-answer c))))
+    (or found (error no-answer))))
+
+(defun reverse-lookup (address &key (resolver *dns-resolver*))
+  "Names for ADDRESS (IP-PROTOCOL address or text) from its PTR records."
+  (mapcar #'record-target (resolve (reverse-name address) :ptr :resolver resolver
+                                                                :search nil)))

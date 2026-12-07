@@ -1,9 +1,44 @@
 (defsystem "dns-protocol"
-  :version "0.0.1"
-  :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR), wire codec, conditions"
+  :version "0.1.0"
+  :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA), strict wire codec, resolver protocol, conditions"
   :author "egao1980"
   :license "MIT"
-  :depends-on ()
+  :depends-on ("ip-protocol")
   :serial t
   :pathname "src"
-  :components ((:file "package")))
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "types")
+               (:file "names")
+               (:file "records")
+               (:file "message")
+               (:file "wire")
+               (:file "protocol"))
+  :in-order-to ((test-op (test-op "dns-protocol/tests"))))
+
+;;; Cross-check with Python's dnspython through uv. Skips without uv on a
+;;; dev machine.
+(defsystem "dns-protocol/parity"
+  :depends-on ("dns-protocol" "rove" "process-protocol" "process-backend-uiop")
+  :pathname "parity"
+  :serial t
+  :components ((:file "package")
+               (:static-file "dnspython-gold.py")
+               (:static-file "dnspython-check.py")
+               (:file "runner")))
+
+(defsystem "dns-protocol/tests"
+  :depends-on ("dns-protocol" "dns-protocol/parity" "rove")
+  :pathname "tests"
+  :serial t
+  :components ((:file "package")
+               (:static-file "gold.sexp")
+               (:file "names-test")
+               (:file "codec-test")
+               (:file "gold-test")
+               (:file "malformed-test")
+               (:file "resolve-test")
+               (:file "parity-test"))
+  :perform (test-op (o c)
+             (unless (symbol-call :rove :run c)
+               (error "tests failed for ~A" (component-name c)))))
