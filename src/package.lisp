@@ -44,6 +44,7 @@
    #:encode-message #:decode-message
    ;; resolving
    #:dns-resolver #:*dns-resolver* #:resolver-query #:resolver-candidate-names
+   #:resolver-make-query
    #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records))
 
 (in-package #:dns-protocol)

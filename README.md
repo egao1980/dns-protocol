@@ -71,7 +71,9 @@ else signals `dns-format-error`.
 
 A backend subclasses `dns-resolver` and implements `resolver-query` (query
 message in, response out). `resolver-candidate-names` gives the search list
-expansion.
+expansion. `resolver-make-query` *(0.2.0)* builds the queries `resolve` sends
+(default `make-query` with EDNS, UDP size 1232); a backend specializes it to
+apply its own EDNS settings.
 
 ## Tests
 

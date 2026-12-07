@@ -1,5 +1,5 @@
 (defsystem "dns-protocol"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA), strict wire codec, resolver protocol, conditions"
   :author "egao1980"
   :license "MIT"
