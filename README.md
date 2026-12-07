@@ -78,7 +78,7 @@ expansion.
 - `tests/gold.sexp`: 20 messages dnspython built, encoded and printed, plus
   17 malformed ones dnspython refuses. We decode each to the same text,
   encode it back to the same octets, and refuse the bad ones. Regenerate
-  with `uv run --no-project --with dnspython python -I parity/dnspython-gold.py > tests/gold.sexp`.
+  with `uv run --no-project --with dnspython python -I parity/dnspython-gold.py > tests/gold.sexp`
 - Live parity (`dns-protocol/parity`): dnspython decodes what we encode and
   prints the same text. Needs uv; skipped without it, fails in CI without it.
 - A fuzz pass: random and corrupted messages only ever signal `dns-format-error`.

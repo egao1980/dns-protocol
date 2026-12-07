@@ -6,6 +6,9 @@ stdout: a Lisp list of (case-name text) or (case-name :error "ExceptionName").
 import sys
 import dns.message
 
+# LF on every OS (Windows text mode would write CRLF)
+sys.stdout.reconfigure(newline="\n")
+
 
 def lisp(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'

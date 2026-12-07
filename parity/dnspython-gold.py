@@ -15,6 +15,9 @@ import dns.rcode
 import dns.rrset
 import dns.version
 
+# LF on every OS (Windows text mode would write CRLF)
+sys.stdout.reconfigure(newline="\n")
+
 
 def lisp(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -28,8 +31,11 @@ def query(name, rdtype, qid, **kw):
 
 def response(q, *sections, rcode=0, flags=None):
     r = dns.message.make_response(q)
+    # one RRset per rdata: an RRset keeps its rdatas in hash order, the
+    # section list keeps ours, so the octets repeat from run to run
     for section, owner, ttl, rdclass, rdtype, rdatas in sections:
-        getattr(r, section).append(dns.rrset.from_text(owner, ttl, rdclass, rdtype, *rdatas))
+        for rdata in rdatas:
+            getattr(r, section).append(dns.rrset.from_text(owner, ttl, rdclass, rdtype, rdata))
     r.set_rcode(rcode)
     if flags is not None:
         r.flags |= flags
