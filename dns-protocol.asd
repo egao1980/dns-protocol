@@ -1,5 +1,5 @@
 (defsystem "dns-protocol"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA), strict wire codec, resolver protocol, conditions"
   :author "egao1980"
   :license "MIT"
@@ -13,7 +13,8 @@
                (:file "records")
                (:file "message")
                (:file "wire")
-               (:file "protocol"))
+               (:file "protocol")
+               (:file "servers"))
   :in-order-to ((test-op (test-op "dns-protocol/tests"))))
 
 ;;; Cross-check with Python's dnspython through uv. Skips without uv on a
@@ -38,6 +39,7 @@
                (:file "gold-test")
                (:file "malformed-test")
                (:file "resolve-test")
+               (:file "servers-test")
                (:file "parity-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)

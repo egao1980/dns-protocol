@@ -76,3 +76,75 @@ compression pointers, a label or name over its limit, junk after the last record
                      (dns-error-name c) (dns-error-rr-type c) (dns-error-message c))))
   (:documentation "Every name server failed (unreachable, bad replies, error codes
 that another server might not give)."))
+
+;;; Encrypted transports (0.3.0): DNS over HTTPS and TLS backends signal these.
+
+(define-condition dns-transport-error (dns-error)
+  ((server :initarg :server :initform nil :reader dns-transport-error-server
+           :documentation "The server the exchange was with (backend-specific)."))
+  (:report (lambda (c s)
+             (format s "DNS transport error~@[ with ~a~]~@[: ~a~]~@[ (~a)~]"
+                     (dns-transport-error-server c) (dns-error-message c)
+                     (dns-error-cause c))))
+  (:documentation "One exchange with one server failed below DNS: no
+connection, a reset, a TLS or HTTP failure. Another server may still answer."))
+
+(define-condition dns-http-error (dns-transport-error)
+  ((status :initarg :status :initform nil :reader dns-http-error-status
+           :documentation "The HTTP status code.")
+   (content-type :initarg :content-type :initform nil
+                 :reader dns-http-error-content-type
+                 :documentation "The response's Content-Type, when it had one."))
+  (:report (lambda (c s)
+             (format s "DNS over HTTPS~@[ to ~a~]: HTTP ~a~@[, content type ~s~]~@[: ~a~]"
+                     (dns-transport-error-server c) (dns-http-error-status c)
+                     (dns-http-error-content-type c) (dns-error-message c))))
+  (:documentation "A DoH server answered with a status other than 200, or with
+a body that is not application/dns-message (RFC 8484 §4.2.1)."))
+
+(define-condition dns-tls-error (dns-transport-error)
+  ()
+  (:documentation "The TLS handshake or session with a server failed."))
+
+(define-condition dns-tls-authentication-error (dns-tls-error)
+  ()
+  (:documentation "The server's certificate did not check out: untrusted chain,
+wrong host name, expired. Opportunistic privacy may go on without it."))
+
+(define-condition dns-tls-pin-error (dns-tls-authentication-error)
+  ((pins :initarg :pins :initform nil :reader dns-tls-pin-error-pins
+         :documentation "The configured SPKI SHA-256 pins (base64).")
+   (actual :initarg :actual :initform nil :reader dns-tls-pin-error-actual
+           :documentation "The pin of the certificate the server sent."))
+  (:report (lambda (c s)
+             (format s "TLS key of ~a does not match its pins: got ~a, want one of ~{~a~^, ~}"
+                     (dns-transport-error-server c) (dns-tls-pin-error-actual c)
+                     (dns-tls-pin-error-pins c))))
+  (:documentation "The server's public key is not one of the pinned keys (RFC 7858 §4.2)."))
+
+(define-condition dns-privacy-downgrade (warning)
+  ((kind :initarg :kind :reader dns-privacy-downgrade-kind
+         :documentation ":UNAUTHENTICATED (encrypted, server not checked) or
+:CLEARTEXT (the plain fallback resolver).")
+   (server :initarg :server :initform nil :reader dns-privacy-downgrade-server)
+   (cause :initarg :cause :initform nil :reader dns-privacy-downgrade-cause))
+  (:report (lambda (c s)
+             (format s "DNS privacy downgrade: ~a~@[ for ~a~]~@[ after: ~a~]"
+                     (ecase (dns-privacy-downgrade-kind c)
+                       (:unauthenticated "encrypted without authenticating the server")
+                       (:cleartext "plain DNS through the fallback resolver"))
+                     (dns-privacy-downgrade-server c) (dns-privacy-downgrade-cause c))))
+  (:documentation "Opportunistic privacy (RFC 8310 §5) went on with less than
+it was asked for. Signalled with WARN; MUFFLE-WARNING silences it."))
+
+(define-condition dns-exchange-failed (condition)
+  ((server :initarg :server :reader dns-exchange-failed-server)
+   (error :initarg :error :reader dns-exchange-failed-error
+          :documentation "The DNS-ERROR of that exchange."))
+  (:report (lambda (c s)
+             (format s "Exchange with ~a failed: ~a"
+                     (dns-exchange-failed-server c) (dns-exchange-failed-error c))))
+  (:documentation "Signalled (SIGNAL, not ERROR) by SERVER-RESOLVER when one
+exchange with one server failed, before it asks the next. Restart
+TRY-NEXT-SERVER; RESOLVE's USE-VALUE and RETRY are there too. Declining also
+moves on."))

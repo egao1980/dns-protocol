@@ -25,7 +25,9 @@
                                                                  :refresh 1 :retry 2 :expire 3 :minimum 4))
                 :additional (list (make-record :ns "example.com" :target "ns.example.com"))
                 :edns (make-dns-edns)))
-         (list "nxdomain" (make-dns-message :id 12 :qr t :rcode :nxdomain)))
+         (list "nxdomain" (make-dns-message :id 12 :qr t :rcode :nxdomain))
+         (list "query-padded" (pad-message (make-query "example.com" :aaaa :id 13)))
+         (list "response-padded" (pad-message (make-dns-message :id 14 :qr t :ra t :edns (make-dns-edns)) :block 468)))
    ;; and every gold message after a round trip through us
    (mapcar (lambda (g) (list (concatenate 'string "gold-" (first g))
                              (decode-message (hex-octets (second g)))))

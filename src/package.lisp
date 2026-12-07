@@ -12,6 +12,15 @@
    #:dns-timeout #:dns-timeout-seconds
    #:dns-no-nameservers #:dns-no-nameservers-errors
    #:retry
+   ;; transports (0.3.0)
+   #:dns-transport-error #:dns-transport-error-server
+   #:dns-http-error #:dns-http-error-status #:dns-http-error-content-type
+   #:dns-tls-error #:dns-tls-authentication-error
+   #:dns-tls-pin-error #:dns-tls-pin-error-pins #:dns-tls-pin-error-actual
+   #:dns-privacy-downgrade #:dns-privacy-downgrade-kind #:dns-privacy-downgrade-server
+   #:dns-privacy-downgrade-cause
+   #:dns-exchange-failed #:dns-exchange-failed-server #:dns-exchange-failed-error
+   #:try-next-server
    ;; codes
    #:rr-type-code #:rr-type-keyword #:rr-type-text
    #:rr-class-code #:rr-class-keyword #:rr-class-text
@@ -45,6 +54,11 @@
    ;; resolving
    #:dns-resolver #:*dns-resolver* #:resolver-query #:resolver-candidate-names
    #:resolver-make-query
+   ;; server lists, padding (0.3.0)
+   #:server-resolver #:resolver-exchange #:resolver-servers #:resolver-timeout
+   #:resolver-attempts #:resolver-lifetime #:resolver-rotate #:resolver-search
+   #:resolver-ndots #:resolver-padding #:resolver-privacy #:resolver-fallback
+   #:+edns-padding-option+ #:pad-message #:message-padding
    #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records))
 
 (in-package #:dns-protocol)

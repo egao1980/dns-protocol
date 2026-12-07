@@ -71,7 +71,11 @@ advertises UDP-SIZE (the 2020 DNS flag day value by default)."
                   (> (rcode-code (dns-message-rcode message)) 15))
           (format s "eflags ~:[~;DO~]~%"
                   (or (dns-edns-dnssec-ok e) (logbitp 15 (dns-edns-flags e)))))
-        (format s "payload ~d~%" (dns-edns-udp-size e))))
+        (format s "payload ~d~%" (dns-edns-udp-size e))
+        ;; dnspython's text of an option it has no class for (padding among
+        ;; them); NSID, ECS, COOKIE, EDE and REPORTCHANNEL it prints its own way
+        (loop for (code) in (dns-edns-options e)
+              do (format s "option Generic ~d~%" code))))
     (format s ";QUESTION~%")
     (dolist (q (dns-message-questions message))
       (format s "~a ~a ~a~%" (name-text (dns-question-name q))
