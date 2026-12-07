@@ -8,6 +8,8 @@ against it, both ways.
 | Backend | What |
 |---------|------|
 | [dns-backend-stub](https://github.com/egao1980/dns-backend-stub) | Pure-Lisp stub resolver over io-socket: UDP, TCP fallback, resolv.conf / Windows settings |
+| [dns-backend-doh](https://github.com/egao1980/dns-backend-doh) | DNS over HTTPS (RFC 8484) on http-backend-async |
+| [dns-backend-dot](https://github.com/egao1980/dns-backend-dot) | DNS over TLS (RFC 7858) on io-socket/tls |
 
 Loading `dns-backend-stub` sets `*dns-resolver*`.
 
@@ -75,6 +77,48 @@ expansion. `resolver-make-query` *(0.2.0)* builds the queries `resolve` sends
 (default `make-query` with EDNS, UDP size 1232); a backend specializes it to
 apply its own EDNS settings.
 
+## Server lists and privacy *(0.3.0)*
+
+`server-resolver` is a `dns-resolver` with a list of servers. A backend
+subclasses it and implements one method, `resolver-exchange` (one query, one
+server, one try). The class does the rest, the same for every transport:
+
+- Asks the servers in order (`:rotate t`: from a random one), `:attempts`
+  rounds, `:timeout` seconds per exchange, `:lifetime` for the whole query.
+  A server that failed below DNS (connection, TLS, HTTP) is not asked again;
+  one that timed out is. SERVFAIL, REFUSED, NOTIMP and FORMERR move on to the
+  next server.
+- Search list: `:search` and `:ndots`, the resolv.conf rules.
+- `:padding 128` pads each query with the EDNS Padding option (RFC 7830) to a
+  multiple of 128 octets (RFC 8467). `pad-message` and `message-padding` do it
+  by hand.
+- `:privacy :strict` (default, RFC 8310): an unauthenticated server is a
+  failure and nothing goes out in clear. `:privacy :opportunistic`: an
+  authentication failure goes on encrypted but unchecked, and once every
+  server failed the `:fallback` resolver (a plain one) is asked. Each step
+  warns with `dns-privacy-downgrade` (`dns-privacy-downgrade-kind`:
+  `:unauthenticated` or `:cleartext`). A `:fallback` in strict mode is an error.
+
+Each failed exchange is announced with `dns-exchange-failed`, a plain
+condition (`signal`, so a `handler-case` on `error` around `resolve` does not
+stop the failover). It carries the server and the error; restart
+`try-next-server`, and `resolve`'s `use-value` and `retry` are there too.
+When every server failed: `dns-no-nameservers` with each `(server . error)`.
+
+```lisp
+(handler-bind ((dns-protocol:dns-exchange-failed
+                 (lambda (c) (log-it (dns-protocol:dns-exchange-failed-error c))))
+               (dns-protocol:dns-privacy-downgrade #'muffle-warning))
+  (dns-protocol:resolve "example.com" :a :resolver r))
+```
+
+| Transport condition (`dns-transport-error`, a `dns-error`) | When |
+|-----------|------|
+| `dns-http-error` | DoH: HTTP status other than 200 (`dns-http-error-status`), or a body that is not `application/dns-message` (`dns-http-error-content-type`) |
+| `dns-tls-error` | the TLS handshake or session failed |
+| `dns-tls-authentication-error` | the certificate is not trusted or not for the server's name |
+| `dns-tls-pin-error` | the server's key is not one of the SPKI pins (`dns-tls-pin-error-pins`, `-actual`) |
+
 ## Tests
 
 - `tests/gold.sexp`: 20 messages dnspython built, encoded and printed, plus
@@ -87,10 +131,15 @@ apply its own EDNS settings.
 
 ## Not yet
 
-- DNS over HTTPS / TLS backends, an OS resolver backend (getaddrinfo / res_query / DnsQuery).
+- An OS resolver backend (getaddrinfo / res_query / DnsQuery).
 - DNSSEC validation; record types beyond the list above decode as `generic-record`.
 - IDNA: convert internationalized names to A-labels first (`cl-stack-idna`).
 
 ## Changes
 
+- 0.3.0: `server-resolver` (failover, retries, search list, padding, strict
+  and opportunistic privacy) with the `resolver-exchange` hook; transport
+  conditions; `pad-message`; `message-text` prints EDNS options as dnspython
+  prints unknown ones (`option Generic 12`).
+- 0.2.0: `resolver-make-query`.
 - 0.1.0: first release.
