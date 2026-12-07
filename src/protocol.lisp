@@ -23,6 +23,15 @@ The default is NAME alone.")
     (declare (ignore resolver))
     (list name)))
 
+(defgeneric resolver-make-query (resolver name type class)
+  (:documentation "The query message RESOLVE sends RESOLVER for NAME, TYPE and
+CLASS. A backend specializes it to put its own settings in the query (EDNS on
+or off, the advertised UDP size). The default is (MAKE-QUERY NAME TYPE :CLASS
+CLASS).")
+  (:method (resolver name type class)
+    (declare (ignore resolver))
+    (make-query name type :class class)))
+
 (defmethod resolver-query ((resolver null) message)
   (declare (ignore message))
   (error 'dns-error :message "no resolver: load a backend (dns-backend-stub) or bind *DNS-RESOLVER*"))
@@ -65,7 +74,7 @@ CNAME chain from NAME. → (values records final-name)."
 (defun %resolve-once (resolver name type class search)
   (let ((nxdomain nil))
     (dolist (candidate (if search (resolver-candidate-names resolver name) (list name)))
-      (let* ((response (resolver-query resolver (make-query candidate type :class class)))
+      (let* ((response (resolver-query resolver (resolver-make-query resolver candidate type class)))
              (rcode (dns-message-rcode response)))
         (case rcode
           (:noerror

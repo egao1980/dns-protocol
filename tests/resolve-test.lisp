@@ -101,3 +101,23 @@
 (deftest no-resolver
   (let ((*dns-resolver* nil))
     (ok (signals (resolve "example.com" :a) 'dns-error))))
+
+;;; dns-backend-stub#3: the resolver builds RESOLVE's queries (its EDNS settings)
+
+(defclass no-edns-resolver (fake-resolver)
+  ((seen :initform '() :accessor seen-messages)))
+
+(defmethod resolver-make-query ((r no-edns-resolver) name type class)
+  (make-query name type :class class :edns nil))
+
+(defmethod resolver-query :before ((r no-edns-resolver) message)
+  (push message (seen-messages r)))
+
+(deftest resolver-make-query-builds-resolve-queries
+  (let ((r (make-instance 'no-edns-resolver :zone *zone*)))
+    (resolve "example.com" :a :resolver r)
+    (ok (= 1 (length (seen-messages r))))
+    (ok (null (dns-message-edns (first (seen-messages r)))) "no OPT record"))
+  (let ((m (resolver-make-query (fake) "example.com" :a :in)))
+    (ok (dns-message-edns m) "default: MAKE-QUERY with EDNS")
+    (ok (eq :a (dns-question-type (first (dns-message-questions m)))))))
