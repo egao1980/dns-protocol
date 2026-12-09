@@ -1,7 +1,7 @@
 (defsystem "dns-protocol"
   :version "0.3.0"
   :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA), strict wire codec, resolver protocol, conditions"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ip-protocol")
   :serial t
