@@ -72,6 +72,56 @@
         (ok (string= "missing.example.com" (dns-error-name e)))
         (ok (eq :nxdomain (dns-response-error-rcode e)))))))
 
+(defparameter *search-zone*
+  (append *zone*
+          (list (list '("www.corp.example" :a) :noerror
+                      (list (make-record :a "www.corp.example" :address "10.0.0.8")))
+                (list '("www.corp.example" :aaaa) :noerror '())
+                (list '("www.example.com" :aaaa) :noerror
+                      (list (make-record :aaaa "www.example.com" :address "2001:db8::8")))
+                (list '("mail.corp.example" :aaaa) :noerror '())
+                (list '("mail.example.com" :aaaa) :noerror '()))))
+
+(deftest resolve-search-goes-on-after-nodata
+  ;; #10 (a): NODATA for one candidate does not end the search (glibc res_search).
+  (let ((r (make-instance 'fake-resolver :zone *search-zone*
+                                         :search '("corp.example" "example.com"))))
+    (ok (equal '("2001:db8::8")
+               (mapcar (lambda (rr) (ip-protocol:ip-string (record-address rr)))
+                       (resolve "www" :aaaa :resolver r))))
+    (ok (equal '(("www.example.com" :aaaa) ("www.corp.example" :aaaa)) (fake-queries r))))
+  (let ((r (make-instance 'fake-resolver :zone *search-zone*
+                                         :search '("corp.example" "example.com" "other.example"))))
+    (handler-case (progn (resolve "mail" :aaaa :resolver r) (ok nil "no records anywhere"))
+      (dns-no-answer (e)
+        (ok (string= "mail.corp.example" (dns-error-name e))
+            "NODATA wins over a later NXDOMAIN, naming the first NODATA candidate")
+        (ok (typep (dns-no-answer-response e) 'dns-message))))
+    (ok (= 3 (length (fake-queries r))) "every candidate was asked")))
+
+(defclass counting-secrets (secrets-protocol:secrets-backend)
+  ((calls :initform 0 :accessor counting-calls)))
+
+(defmethod secrets-protocol:backend-random-bytes ((b counting-secrets) n)
+  (incf (counting-calls b))
+  (let ((octets (make-array n :element-type '(unsigned-byte 8) :initial-element 0)))
+    (when (>= n 2) (setf (aref octets 0) #x12 (aref octets 1) #x34))
+    octets))
+
+(deftest message-ids-come-from-secrets-protocol
+  ;; #10 (b): ids from the secrets backend's CSPRNG, not CL:RANDOM.
+  (let* ((backend (make-instance 'counting-secrets))
+         (secrets-protocol:*secrets-backend* backend))
+    (ok (= #x1234 (random-message-id)))
+    (ok (= #x1234 (dns-message-id (make-query "example.com" :a))))
+    (ok (= 2 (counting-calls backend)))
+    (ok (= 7 (dns-message-id (make-query "example.com" :a :id 7))))
+    (ok (= 2 (counting-calls backend)) "an explicit id draws nothing"))
+  (let ((secrets-protocol:*secrets-backend* nil))
+    (ok (signals (random-message-id) 'secrets-protocol:secrets-error)
+        "no secrets backend: an error, never a weak fallback"))
+  (ok (typep (random-message-id) '(unsigned-byte 16))))
+
 (deftest resolve-restarts
   (let ((*dns-resolver* (fake)))
     (ok (equal '(:fallback)

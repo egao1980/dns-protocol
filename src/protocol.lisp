@@ -72,7 +72,12 @@ CNAME chain from NAME. → (values records final-name)."
     (t 'dns-response-error)))
 
 (defun %resolve-once (resolver name type class search)
-  (let ((nxdomain nil))
+  "Ask each candidate name in turn. A NOERROR answer with no records of TYPE
+(NODATA) does not end the search, as in glibc's res_search: the next candidate
+is asked, and DNS-NO-ANSWER for the first NODATA candidate is signalled only when
+no candidate had records. NXDOMAIN for every candidate is DNS-NAME-ERROR."
+  (let ((nxdomain nil)
+        (nodata nil))                   ; (candidate . response), the first one
     (dolist (candidate (if search (resolver-candidate-names resolver name) (list name)))
       (let* ((response (resolver-query resolver (resolver-make-query resolver candidate type class)))
              (rcode (dns-message-rcode response)))
@@ -81,10 +86,12 @@ CNAME chain from NAME. → (values records final-name)."
            (let ((records (answer-records response (normalize-name candidate) type)))
              (if records
                  (return-from %resolve-once (values records response))
-                 (error 'dns-no-answer :name candidate :rr-type type :response response))))
+                 (unless nodata (setf nodata (cons candidate response))))))
           (:nxdomain (setf nxdomain response))
           (t (error (%rcode-condition rcode) :rcode rcode :name candidate :rr-type type
                                              :response response)))))
+    (when nodata
+      (error 'dns-no-answer :name (car nodata) :rr-type type :response (cdr nodata)))
     (error 'dns-name-error :name name :rr-type type :response nxdomain)))
 
 (defun resolve (name type &key (resolver *dns-resolver*) (class :in) (search t))

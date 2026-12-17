@@ -32,9 +32,12 @@
   (edns nil :type (or null dns-edns)))
 
 (defun random-message-id ()
-  "A random 16-bit id (crypto quality is up to *RANDOM-STATE*; the stub
-resolver also randomizes the source port)."
-  (random 65536 (load-time-value (make-random-state t))))
+  "A random 16-bit query id from secrets-protocol's CSPRNG (RANDOM-BYTES on
+SECRETS-PROTOCOL:*SECRETS-BACKEND*, which a secrets backend such as
+crypto-backend-ironclad sets). Without a backend it signals
+SECRETS-PROTOCOL:SECRETS-ERROR; there is no weaker fallback."
+  (let ((octets (secrets-protocol:random-bytes 2)))
+    (logior (ash (aref octets 0) 8) (aref octets 1))))
 
 (defun make-query (name type &key (class :in) id (recursion-desired t)
                               (edns t) (udp-size 1232) dnssec-ok checking-disabled)
