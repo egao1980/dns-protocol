@@ -127,3 +127,41 @@
     (ok (= 70000 (test-blob-number bback)))
     (ok (equalp #(1 2 255) (test-blob-blob bback)))
     (ok (string= (rdata-text bback) "7 70000 2001:db8::5 0102ff"))))
+
+(deftest encode-refuses-bad-edns-options
+  (dolist (options (list (list (cons 65536 #()))
+                         (list (cons -1 #()))
+                         (list (cons 10 (make-array 65536 :element-type '(unsigned-byte 8)
+                                                          :initial-element 0)))))
+    (ok (signals (encode-message (make-dns-message :edns (make-dns-edns :options options)))
+                 'dns-syntax-error))))
+
+(deftest-parametrize encode-refuses-out-of-range
+    ((type args)
+     :ids ("mx-preference-high" "mx-preference-negative" "srv-priority" "srv-weight"
+           "srv-port" "srv-port-negative" "soa-serial" "soa-minimum-negative"
+           "ttl-high" "ttl-negative" "a-holds-ipv6" "aaaa-holds-ipv4" "txt-empty"
+           "txt-long" "mx-unbound" "srv-unbound" "generic-unbound")
+     (:mx '(:preference 65536 :exchange "mx.example.com"))
+     (:mx '(:preference -1 :exchange "mx.example.com"))
+     (:srv '(:priority 65536 :weight 0 :port 1 :target "t.example"))
+     (:srv '(:priority 0 :weight 65536 :port 1 :target "t.example"))
+     (:srv '(:priority 0 :weight 0 :port 65536 :target "t.example"))
+     (:srv '(:priority 0 :weight 0 :port -1 :target "t.example"))
+     (:soa '(:mname "a.example" :rname "b.example" :serial 4294967296
+             :refresh 1 :retry 1 :expire 1 :minimum 1))
+     (:soa '(:mname "a.example" :rname "b.example" :serial 1
+             :refresh 1 :retry 1 :expire 1 :minimum -1))
+     (:a '(:ttl 4294967296 :address "192.0.2.1"))
+     (:a '(:ttl -1 :address "192.0.2.1"))
+     (:a '(:address "2001:db8::1"))
+     (:aaaa '(:address "192.0.2.1"))
+     (:txt '(:data ()))
+     (:txt (list :data (list (make-string 256 :initial-element #\a))))
+     (:mx '())
+     (:srv '(:priority 1 :weight 1 :target "t.example"))
+     (4242 '()))
+  ;; #13: a value that does not fit its field is an error, never cut to the width
+  (ok (signals (encode-message
+                (make-dns-message :answers (list (apply #'make-record type "x.example" args))))
+               'dns-syntax-error)))

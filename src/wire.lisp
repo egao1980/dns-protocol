@@ -99,9 +99,18 @@
   (buf (make-array 512 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
   (names (make-hash-table :test 'equalp)))
 
-(defun %w8 (w b) (vector-push-extend b (%writer-buf w)))
-(defun %w16 (w n) (%w8 w (ldb (byte 8 8) n)) (%w8 w (ldb (byte 8 0) n)))
-(defun %w32 (w n) (%w16 w (ldb (byte 16 16) n)) (%w16 w (ldb (byte 16 0) n)))
+(defun %w8 (w b)
+  (unless (typep b '(unsigned-byte 8))
+    (error 'dns-syntax-error :message (format nil "~s does not fit in one octet" b)))
+  (vector-push-extend b (%writer-buf w)))
+(defun %w16 (w n)
+  (unless (typep n 'u16)
+    (error 'dns-syntax-error :message (format nil "~s does not fit in 16 bits" n)))
+  (%w8 w (ldb (byte 8 8) n)) (%w8 w (ldb (byte 8 0) n)))
+(defun %w32 (w n)
+  (unless (typep n 'u32)
+    (error 'dns-syntax-error :message (format nil "~s does not fit in 32 bits" n)))
+  (%w16 w (ldb (byte 16 16) n)) (%w16 w (ldb (byte 16 0) n)))
 (defun %wbytes (w octets) (loop for b across octets do (%w8 w b)))
 (defun %wpos (w) (fill-pointer (%writer-buf w)))
 
@@ -128,9 +137,19 @@ ignoring ASCII case, as in BIND and dnspython)."
   (:documentation "Fill RECORD's data slots from READER (LENGTH octets)."))
 
 (defmethod %write-rdata ((r dns-record) w)
-  (loop for (slot kind nil compress) in (%record-layout r)
-        do (funcall (%field-kind-write (%field-kind kind)) w (slot-value r slot)
-                    :compress compress)))
+  (loop for (slot kind-name nil compress) in (%record-layout r)
+        for kind = (%field-kind kind-name)
+        do (unless (slot-boundp r slot)
+             (error 'dns-syntax-error
+                    :message (format nil "~a record ~a has no ~(~a~)"
+                                     (rr-type-text (record-type r)) (record-name r) slot)))
+           (let ((value (slot-value r slot)))
+             (unless (funcall (%field-kind-valid kind) value)
+               (error 'dns-syntax-error
+                      :message (format nil "~a record ~a: ~(~a~) ~s is not ~a"
+                                       (rr-type-text (record-type r)) (record-name r)
+                                       slot value (%field-kind-what kind))))
+             (funcall (%field-kind-write kind) w value :compress compress))))
 (defmethod %read-rdata ((r dns-record) rd length)
   (let* ((layout (%record-layout r))
          (kinds (mapcar (lambda (f) (%field-kind (second f))) layout))
@@ -147,7 +166,12 @@ ignoring ASCII case, as in BIND and dnspython)."
   (%write-name w (record-name r))
   (%w16 w (rr-type-code (record-type r)))
   (%w16 w (rr-class-code (record-class r)))
-  (%w32 w (record-ttl r))
+  (let ((ttl (record-ttl r)))
+    (unless (typep ttl 'u32)
+      (error 'dns-syntax-error
+             :message (format nil "~a record ~a: TTL ~s is not an integer from 0 to 4294967295"
+                              (rr-type-text (record-type r)) (record-name r) ttl)))
+    (%w32 w ttl))
   (let ((at (%wpos w)))
     (%w16 w 0)
     (%write-rdata r w)

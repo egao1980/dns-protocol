@@ -80,7 +80,9 @@ All are `dns-error`s.
 `make-query`, `encode-message`, `decode-message`, `message-text` (dnspython's
 `Message.to_text()` form). EDNS0 (`dns-edns`: payload size, DO bit, options,
 extended rcodes). Names are compressed when encoding (not the SRV target, RFC
-2782).
+2782). A field value that does not fit (a port over 65535, a negative TTL, an
+IPv6 address in an A record, an empty TXT, a missing field) signals
+`dns-syntax-error` naming the record and the field; nothing is cut to width.
 
 Decoding is for untrusted input: every read is bounds-checked, compression
 pointers must point backward (no loops), label and name limits hold, RDATA

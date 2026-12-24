@@ -34,14 +34,17 @@
 ;;; Field kinds: how one RDATA field is read, written, printed and coerced
 ;;; from a MAKE-RECORD argument. READ takes the reader (bounded to the RDATA),
 ;;; WRITE the writer, the value and :COMPRESS. SIZE is the fixed wire size or NIL.
-(defstruct (%field-kind (:constructor %make-field-kind (name size read write text coerce)))
-  name size read write text coerce)
+(defstruct (%field-kind (:constructor %make-field-kind
+                                      (name size read write text coerce valid what)))
+  name size read write text coerce valid what)
 
 (defvar *field-kinds* (make-hash-table :test 'eq))
 
-(defmacro %define-field-kind (name &key size read write text (coerce '#'identity))
+(defmacro %define-field-kind (name &key size read write text (coerce '#'identity)
+                                     (valid '(constantly t)) what)
+  "VALID: a predicate the encoder checks a value with; WHAT names what it wants."
   `(setf (gethash ,name *field-kinds*)
-         (%make-field-kind ,name ,size ,read ,write ,text ,coerce)))
+         (%make-field-kind ,name ,size ,read ,write ,text ,coerce ,valid ,what)))
 
 (defun %field-kind (kind)
   (or (gethash kind *field-kinds*)
@@ -51,25 +54,33 @@
                     :size 1
                     :read (lambda (rd) (%u8 rd))
                     :write (lambda (w v &key compress) (declare (ignore compress)) (%w8 w v))
-                    :text (lambda (v) (format nil "~d" v)))
+                    :text (lambda (v) (format nil "~d" v))
+                    :valid (lambda (v) (typep v '(unsigned-byte 8)))
+                    :what "an integer from 0 to 255")
 
 (%define-field-kind :u16
                     :size 2
                     :read (lambda (rd) (%u16 rd))
                     :write (lambda (w v &key compress) (declare (ignore compress)) (%w16 w v))
-                    :text (lambda (v) (format nil "~d" v)))
+                    :text (lambda (v) (format nil "~d" v))
+                    :valid (lambda (v) (typep v 'u16))
+                    :what "an integer from 0 to 65535")
 
 (%define-field-kind :u32
                     :size 4
                     :read (lambda (rd) (%u32 rd))
                     :write (lambda (w v &key compress) (declare (ignore compress)) (%w32 w v))
-                    :text (lambda (v) (format nil "~d" v)))
+                    :text (lambda (v) (format nil "~d" v))
+                    :valid (lambda (v) (typep v 'u32))
+                    :what "an integer from 0 to 4294967295")
 
 (%define-field-kind :name
                     :read (lambda (rd) (%read-name rd))
                     :write (lambda (w v &key (compress t)) (%write-name w v :compress compress))
                     :text #'name-text
-                    :coerce #'normalize-name)
+                    :coerce #'normalize-name
+                    :valid #'stringp
+                    :what "a name")
 
 (%define-field-kind :ipv4
                     :size 4
@@ -78,7 +89,9 @@
                              (declare (ignore compress))
                              (%w32 w (ip-protocol:ip-integer v)))
                     :text #'ip-protocol:ip-string
-                    :coerce (lambda (v) (if (stringp v) (ip-protocol:parse-ip v) v)))
+                    :coerce (lambda (v) (if (stringp v) (ip-protocol:parse-ip v) v))
+                    :valid (lambda (v) (typep v 'ip-protocol:ipv4-address))
+                    :what "an IPv4 address")
 
 (%define-field-kind :ipv6
                     :size 16
@@ -92,7 +105,9 @@
                              (let ((n (ip-protocol:ip-integer v)))
                                (loop for i from 15 downto 0 do (%w8 w (ldb (byte 8 (* 8 i)) n)))))
                     :text #'ip-protocol:ip-string
-                    :coerce (lambda (v) (if (stringp v) (ip-protocol:parse-ip v) v)))
+                    :coerce (lambda (v) (if (stringp v) (ip-protocol:parse-ip v) v))
+                    :valid (lambda (v) (typep v 'ip-protocol:ipv6-address))
+                    :what "an IPv6 address")
 
 (%define-field-kind :strings
                     ;; one or more <character-string>s up to the end of the RDATA
@@ -100,8 +115,6 @@
                     :write (lambda (w v &key compress)
                              (declare (ignore compress))
                              (dolist (o v)
-                               (unless (< (length o) 256)
-                                 (error 'dns-syntax-error :message "character-string longer than 255 octets"))
                                (%w8 w (length o))
                                (%wbytes w o)))
                     :text (lambda (v)
@@ -109,14 +122,20 @@
                               (loop for (o . more) on v
                                     do (%quote-string o s)
                                        (when more (write-char #\Space s)))))
-                    :coerce (lambda (v) (mapcar #'%to-octets v)))
+                    :coerce (lambda (v) (mapcar #'%to-octets v))
+                    :valid (lambda (v)
+                             (and (consp v)
+                                  (every (lambda (o) (and (typep o 'octets) (< (length o) 256))) v)))
+                    :what "one or more character-strings of at most 255 octets")
 
 (%define-field-kind :octets
                     ;; the rest of the RDATA
                     :read (lambda (rd) (%read-rest rd))
                     :write (lambda (w v &key compress) (declare (ignore compress)) (%wbytes w v))
                     :text (lambda (v) (format nil "~(~{~2,'0x~}~)" (coerce v 'list)))
-                    :coerce #'%to-octets)
+                    :coerce #'%to-octets
+                    :valid (lambda (v) (typep v 'octets))
+                    :what "an octet vector")
 
 ;;; Record types. A layout is the list of (slot kind initarg compress) in
 ;;; RDATA order, the superclass's fields first.
@@ -249,7 +268,9 @@ type's fields: :ADDRESS (an IP address or its text), :TARGET, :PREFERENCE
 (defmethod rdata-text ((r dns-record))
   (format nil "~{~a~^ ~}"
           (loop for (slot kind) in (%record-layout r)
-                collect (funcall (%field-kind-text (%field-kind kind)) (slot-value r slot)))))
+                collect (if (slot-boundp r slot)
+                            (funcall (%field-kind-text (%field-kind kind)) (slot-value r slot))
+                            "?"))))
 (defmethod rdata-text ((r generic-record))
   (let ((d (record-data r)))
     (with-output-to-string (s)
