@@ -229,6 +229,8 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
 
 ## Changes
 
+- 0.8.1: SVCB / HTTPS `make-record` without `:params` gives no params (was
+  an unbound slot); `define-record-type` specs take `:initform` (#32).
 - 0.8.0: typed SVCB and HTTPS records (RFC 9460, dohpath, ohttp), field kinds
   `:uncompressed-name` and `:svc-params`; new dependency encoding-protocol (#28).
 - 0.7.0: answer cache on every `dns-resolver` (`:cache`, `make-dns-cache`,

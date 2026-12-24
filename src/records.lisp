@@ -155,12 +155,13 @@
 (defmacro define-record-type (name type &body specs)
   "Define record class NAME for TYPE (keyword, code or text; NIL for a class
 other record types build on) from its RDATA layout, in wire order. Each spec is
-(SLOT KIND &key ACCESSOR INITARG COMPRESS DOCUMENTATION); KIND is one of :U8
+(SLOT KIND &key ACCESSOR INITARG INITFORM COMPRESS DOCUMENTATION); KIND is one of :U8
 :U16 :U32 :NAME :IPV4 :IPV6 :STRINGS (character-strings to the end) :OCTETS
 (the rest of the RDATA) :UNCOMPRESSED-NAME (never compressed, a compression
 pointer refused on read: SVCB's TargetName) :SVC-PARAMS (SVCB SvcParams to the
 end, an alist in key order). ACCESSOR defaults to NAME without -RECORD, a hyphen
-and SLOT (SRV-RECORD's PORT: SRV-PORT); INITARG to SLOT's keyword; COMPRESS
+and SLOT (SRV-RECORD's PORT: SRV-PORT); INITARG to SLOT's keyword; INITFORM
+(none by default) to the slot's value when MAKE-RECORD is not given it; COMPRESS
 (names only, default T) to compressing the name. Options: (:SUPERCLASS class),
 (:DOCUMENTATION text). The class gets the codec, MAKE-RECORD's coercion and the
 presentation text; specialize RDATA-TEXT for a different text."
@@ -181,6 +182,8 @@ presentation text; specialize RDATA-TEXT for a different text."
                             :accessor ,(or (getf plist :accessor)
                                            (intern (format nil "~a-~a" stem slot)
                                                    (symbol-package name)))
+                            ,@(when (get-properties plist '(:initform))
+                                `(:initform ,(getf plist :initform)))
                             ,@(when (getf plist :documentation)
                                 `(:documentation ,(getf plist :documentation)))))
            ,@(when type `((:default-initargs :rr-type (rr-type-keyword (rr-type-code ,type)))))
