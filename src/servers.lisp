@@ -119,6 +119,42 @@ TIMEOUT seconds → the response DNS-MESSAGE, whatever its rcode. AUTHENTICATE
 NIL (opportunistic mode only) skips the certificate and pin checks.
 Signals DNS-TIMEOUT, DNS-FORMAT-ERROR or a DNS-TRANSPORT-ERROR."))
 
+(defparameter *questionless-rcodes* '(:formerr :notimp :servfail :refused)
+  "Response codes with which a reply may leave out the question section (some
+servers drop it on FORMERR). Such a reply carries no records.")
+
+(defun response-matches-query-p (query response &key (check-id t))
+  "True when RESPONSE answers QUERY: QR set, the same id (unless CHECK-ID is
+NIL), the same questions (name without ASCII case, type, class). A reply with
+no question matches only with rcode FORMERR, NOTIMP, SERVFAIL or REFUSED and
+empty answer and authority sections."
+  (and (dns-message-qr response)
+       (or (not check-id) (= (dns-message-id query) (dns-message-id response)))
+       (let ((q (dns-message-questions query))
+             (r (dns-message-questions response)))
+         (if (null r)
+             (and (member (dns-message-rcode response) *questionless-rcodes*)
+                  (null (dns-message-answers response))
+                  (null (dns-message-authority response))
+                  t)
+             (and (= (length q) (length r))
+                  (every (lambda (a b)
+                           (and (name-equal (dns-question-name a) (dns-question-name b))
+                                (eql (rr-type-code (dns-question-type a))
+                                     (rr-type-code (dns-question-type b)))
+                                (eql (rr-class-code (dns-question-class a))
+                                     (rr-class-code (dns-question-class b)))))
+                         q r))))))
+
+(defgeneric resolver-response-matches-p (resolver query response)
+  (:documentation "True when RESPONSE (from RESOLVER-EXCHANGE) answers QUERY.
+SERVER-RESOLVER checks every response with it once; one that does not match is
+a failed exchange (a DNS-FORMAT-ERROR) and the next server is asked. The
+default is RESPONSE-MATCHES-QUERY-P; a transport that relaxes a rule
+specialises it.")
+  (:method ((resolver server-resolver) query response)
+    (response-matches-query-p query response)))
+
 (defparameter *retry-elsewhere-rcodes* '(:servfail :refused :notimp :formerr)
   "Response codes after which SERVER-RESOLVER asks the next server.")
 
@@ -146,9 +182,12 @@ notice (not an error, so a HANDLER-CASE on ERROR around RESOLVE does not stop
 the failover) with three restarts. ACTION: NIL (declined: the usual failover),
 :NEXT-SERVER (TRY-NEXT-SERVER) or :RETRY (RETRY-EXCHANGE). USE-VALUE returns
 its message as this server's response."
-  (handler-case (values (resolver-exchange resolver server query
-                                           :timeout timeout :authenticate authenticate)
-                        nil)
+  (handler-case (let ((response (resolver-exchange resolver server query
+                                                   :timeout timeout :authenticate authenticate)))
+                  (unless (resolver-response-matches-p resolver query response)
+                    (error 'dns-format-error
+                           :message "the response does not match the query (id, QR or question)"))
+                  (values response nil))
     (dns-error (c)
       (restart-case
           (progn (signal 'dns-exchange-failed :server server :error c
