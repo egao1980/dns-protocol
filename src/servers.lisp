@@ -52,13 +52,22 @@ padding option is replaced."
             (permit :id "opportunistic-unauthenticated" :action "unauthenticated"
                     :when (privacy opportunistic))
             (permit :id "opportunistic-cleartext" :action "cleartext"
+                    :when (privacy opportunistic))
+            ;; DDR (0.11.0, RFC 9462 §4.3)
+            (forbid :id "not-local-address" :action "unverified-designation"
+                    :when (not (local-address))
+                    :feedback "RFC 9462 §4.3: opportunistic discovery only for a private or link-local resolver address.")
+            (permit :id "opportunistic-designation" :action "unverified-designation"
                     :when (privacy opportunistic))))
   "How far SERVER-RESOLVER may go below what its privacy mode asks for. Actions:
 \"unauthenticated\" (ask a server whose authentication failed again without
-it; resource: the server) and \"cleartext\" (ask the fallback resolver once
-every server failed). Context facts: (privacy strict|opportunistic),
-(fallback) when there is one, (no-time-left). Forbid wins over permit. The
-decisions travel in DNS-PRIVACY-DOWNGRADE and DNS-NO-NAMESERVERS.")
+it; resource: the server), \"cleartext\" (ask the fallback resolver once
+every server failed) and \"unverified-designation\" (DISCOVER-DESIGNATED-RESOLVERS:
+use a designation in :OPPORTUNISTIC mode instead of :VERIFIED; resource: the
+TargetName). Context facts: (privacy strict|opportunistic), (fallback) when
+there is one, (no-time-left), (local-address) when the plain resolver's IP is
+private or link-local. Forbid wins over permit. The decisions travel in
+DNS-PRIVACY-DOWNGRADE, DNS-NO-NAMESERVERS and DESIGNATION-DECISION.")
 
 (defclass server-resolver (dns-resolver)
   ((servers :initarg :servers :initform '() :accessor resolver-servers
