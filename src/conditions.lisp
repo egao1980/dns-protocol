@@ -1,5 +1,14 @@
 (in-package #:dns-protocol)
 
+(defgeneric server-label (server)
+  (:documentation "A short text naming SERVER (a name server of a SERVER-RESOLVER) in
+reports and policy decisions. The default prints (host . port) as host:port and
+anything else with PRINC; backends specialize it on their server class.")
+  (:method (server)
+    (if (and (consp server) (stringp (car server)) (integerp (cdr server)))
+        (format nil "~a:~d" (car server) (cdr server))
+        (princ-to-string server))))
+
 ;;;; Conditions. Backends signal these; callers bind on the type.
 
 (define-condition dns-error (error)
@@ -140,7 +149,9 @@ its rule and proof say why the downgrade was allowed."))
                      (ecase (dns-privacy-downgrade-kind c)
                        (:unauthenticated "encrypted without authenticating the server")
                        (:cleartext "plain DNS through the fallback resolver"))
-                     (dns-privacy-downgrade-server c) (dns-privacy-downgrade-cause c))))
+                     (and (dns-privacy-downgrade-server c)
+                          (server-label (dns-privacy-downgrade-server c)))
+                     (dns-privacy-downgrade-cause c))))
   (:documentation "Opportunistic privacy (RFC 8310 §5) went on with less than
 it was asked for. Signalled with WARN; MUFFLE-WARNING silences it."))
 
