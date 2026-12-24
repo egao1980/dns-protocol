@@ -20,11 +20,13 @@
    #:dns-privacy-downgrade #:dns-privacy-downgrade-kind #:dns-privacy-downgrade-server
    #:dns-privacy-downgrade-cause
    #:dns-exchange-failed #:dns-exchange-failed-server #:dns-exchange-failed-error
-   #:try-next-server
+   #:dns-exchange-failed-attempt #:dns-exchange-failed-time-left
+   #:try-next-server #:retry-exchange
    ;; codes
    #:rr-type-code #:rr-type-keyword #:rr-type-text
    #:rr-class-code #:rr-class-keyword #:rr-class-text
-   #:rcode-code #:rcode-keyword #:opcode-code #:opcode-keyword
+   #:rcode-code #:rcode-keyword #:rcode-text
+   #:opcode-code #:opcode-keyword #:opcode-text
    ;; names
    #:name-labels #:labels-name #:name-text #:normalize-name #:name-equal #:reverse-name
    ;; records
@@ -58,6 +60,7 @@
    #:dns-message-edns
    #:make-query #:random-message-id #:message-text
    #:encode-message #:decode-message
+   #:response-matches-query-p
    ;; resolving
    #:dns-resolver #:*dns-resolver* #:resolver-query #:resolver-candidate-names
    #:resolver-make-query
@@ -65,7 +68,8 @@
    #:server-resolver #:resolver-exchange #:resolver-servers #:resolver-timeout
    #:resolver-attempts #:resolver-lifetime #:resolver-rotate #:resolver-search
    #:resolver-ndots #:resolver-padding #:resolver-privacy #:resolver-fallback
+   #:resolver-response-matches-p
    #:+edns-padding-option+ #:pad-message #:message-padding
-   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records #:define-record-type #:dns-no-nameservers-refusals #:dns-privacy-downgrade-decision #:*dns-privacy-policy* #:server-label #:dns-cache #:make-dns-cache #:dns-cache-max-entries #:dns-cache-max-ttl #:dns-cache-max-negative-ttl #:dns-cache-size #:dns-cache-hits #:dns-cache-misses #:dns-cache-flush #:resolver-cache #:retry-exchange #:dns-exchange-failed-attempt #:dns-exchange-failed-time-left #:response-matches-query-p #:resolver-response-matches-p))
+   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records #:define-record-type #:dns-no-nameservers-refusals #:dns-privacy-downgrade-decision #:*dns-privacy-policy* #:server-label #:dns-cache #:make-dns-cache #:dns-cache-max-entries #:dns-cache-max-ttl #:dns-cache-max-negative-ttl #:dns-cache-size #:dns-cache-hits #:dns-cache-misses #:dns-cache-flush #:resolver-cache))
 
 (in-package #:dns-protocol)

@@ -47,6 +47,7 @@
                (:static-file "gold.sexp")
                (:static-file "svcb-gold.sexp")
                (:file "names-test")
+               (:file "codes-test")
                (:file "codec-test")
                (:file "gold-test")
                (:file "malformed-test")

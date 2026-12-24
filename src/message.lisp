@@ -95,8 +95,8 @@ advertises UDP-SIZE (the 2020 DNS flag day value by default)."
    '(#\Newline)
    (with-output-to-string (s)
      (format s "id ~d~%" (dns-message-id message))
-     (format s "opcode ~a~%" (%mnemonic-text (dns-message-opcode message) "OPCODE"))
-     (format s "rcode ~a~%" (%mnemonic-text (dns-message-rcode message) "RCODE"))
+     (format s "opcode ~a~%" (opcode-text (dns-message-opcode message)))
+     (format s "rcode ~a~%" (rcode-text (dns-message-rcode message)))
      (format s "flags~{ ~a~}~%" (%flag-names message))
      (let ((e (dns-message-edns message)))
        (when e
