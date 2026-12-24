@@ -34,7 +34,8 @@
   :depends-on ("dns-protocol" "dns-protocol/parity" (:version "rove" "0.15.1")
                (:version "rove-fixtures" "0.1.2")
                ;; a secrets backend: MAKE-QUERY's ids come from secrets-protocol
-               (:version "crypto-backend-ironclad" "0.6.0"))
+               (:version "crypto-backend-ironclad" "0.6.0")
+               (:version "concurrency-protocol" "0.2.0"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -45,6 +46,7 @@
                (:file "malformed-test")
                (:file "resolve-test")
                (:file "servers-test")
+               (:file "cache-test")
                (:file "parity-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
