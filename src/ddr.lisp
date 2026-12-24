@@ -217,7 +217,8 @@ ADDRESS not an IP: IP-PROTOCOL:IP-PARSE-ERROR; PRIVACY not :STRICT or
                 :documentation "Discoveries run so far."))
   (:documentation "Sends every query to the designated resolver its plain resolver
 names (RFC 9462); discovers on the first query and again once the SVCB TTL is
-used up. The lock is not recursive: a MAKER must not query this resolver."))
+used up. The lock is not recursive: a MAKER that queries this resolver
+deadlocks."))
 
 (defun make-ddr-resolver (resolver address &key (privacy :strict) clock
                                               (maker #'make-designated-resolver) initargs)
@@ -227,7 +228,8 @@ resolver, at ADDRESS) and builds the first designation MAKER accepts, called as
 DNS-DESIGNATION-UNSUPPORTED is passed over; other conditions are signalled. No
 usable designation: the query signals DNS-NO-DESIGNATION, restart
 USE-PLAIN-RESOLVER. CLOCK: a function of no arguments → seconds; default
-monotonic."
+monotonic. The resolver's lock is not recursive: a MAKER that queries the same
+DDR-RESOLVER deadlocks."
   (check-type privacy (member :strict :opportunistic))
   (check-type clock (or null function symbol))
   (make-instance 'ddr-resolver :plain resolver :address (%coerce-ip address)

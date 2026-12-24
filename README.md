@@ -267,8 +267,9 @@ resolvers.
 - `make-ddr-resolver`: discovers on the first query, again after the SVCB
   TTL; passes over designations whose backend is missing
   (`dns-designation-unsupported`). None usable: `dns-no-designation`,
-  restart `use-plain-resolver`. A MAKER must not query the same DDR resolver
-  (the lock is not recursive). A replaced resolver is dropped, not closed.
+  restart `use-plain-resolver`. The `ddr-resolver` lock is not recursive:
+  a MAKER that queries the same DDR resolver deadlocks. A replaced resolver
+  is dropped, not closed.
 
 ## Tests
 
