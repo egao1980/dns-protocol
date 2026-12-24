@@ -41,10 +41,12 @@
   :serial t
   :components ((:file "package")
                (:static-file "gold.sexp")
+               (:static-file "svcb-gold.sexp")
                (:file "names-test")
                (:file "codec-test")
                (:file "gold-test")
                (:file "malformed-test")
+               (:file "svcb-test")
                (:file "resolve-test")
                (:file "servers-test")
                (:file "cache-test")
