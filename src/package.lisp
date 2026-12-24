@@ -59,6 +59,6 @@
    #:resolver-attempts #:resolver-lifetime #:resolver-rotate #:resolver-search
    #:resolver-ndots #:resolver-padding #:resolver-privacy #:resolver-fallback
    #:+edns-padding-option+ #:pad-message #:message-padding
-   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records #:define-record-type))
+   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records #:define-record-type #:dns-no-nameservers-refusals #:dns-privacy-downgrade-decision #:*dns-privacy-policy*))
 
 (in-package #:dns-protocol)

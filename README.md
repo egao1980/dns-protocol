@@ -119,6 +119,12 @@ server, one try). The class does the rest, the same for every transport:
   server failed the `:fallback` resolver (a plain one) is asked. Each step
   warns with `dns-privacy-downgrade` (`dns-privacy-downgrade-kind`:
   `:unauthenticated` or `:cleartext`). A `:fallback` in strict mode is an error.
+- Both downgrades are decided by one policy, `*dns-privacy-policy*`
+  (policy-protocol), at the time of the query: strict mode is a forbid rule,
+  also after `(setf resolver-privacy)`. The decision travels with the
+  outcome: `dns-privacy-downgrade-decision` (the permit),
+  `dns-no-nameservers-refusals` (the forbids). `policy-protocol:policy-explain`
+  prints why.
 
 Each failed exchange is announced with `dns-exchange-failed`, a plain
 condition (`signal`, so a `handler-case` on `error` around `resolve` does not

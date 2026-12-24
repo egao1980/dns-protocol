@@ -38,6 +38,28 @@ padding option is replaced."
 
 ;;; --- the resolver ------------------------------------------------------------------
 
+(defparameter *dns-privacy-policy*
+  (policy-protocol:make-policy
+   :name "dns-privacy"
+   :default '(forbid :id "no-permit"
+              :feedback "No rule permits less protection for this query.")
+   :rules '((forbid :id "strict-privacy" :when (privacy strict)
+                    :feedback "Strict privacy (RFC 8310 §5): the server is authenticated or the query fails; nothing goes out in clear.")
+            (forbid :id "lifetime-used-up" :action "unauthenticated" :when (no-time-left)
+                    :feedback "The query's lifetime is used up.")
+            (forbid :id "no-fallback" :action "cleartext" :when (not (fallback))
+                    :feedback "There is no fallback resolver.")
+            (permit :id "opportunistic-unauthenticated" :action "unauthenticated"
+                    :when (privacy opportunistic))
+            (permit :id "opportunistic-cleartext" :action "cleartext"
+                    :when (privacy opportunistic))))
+  "How far SERVER-RESOLVER may go below what its privacy mode asks for. Actions:
+\"unauthenticated\" (ask a server whose authentication failed again without
+it; resource: the server) and \"cleartext\" (ask the fallback resolver once
+every server failed). Context facts: (privacy strict|opportunistic),
+(fallback) when there is one, (no-time-left). Forbid wins over permit. The
+decisions travel in DNS-PRIVACY-DOWNGRADE and DNS-NO-NAMESERVERS.")
+
 (defclass server-resolver (dns-resolver)
   ((servers :initarg :servers :initform '() :accessor resolver-servers
             :documentation "The servers, in order. What a server is belongs to the backend.")
@@ -63,16 +85,33 @@ attempt included. NIL: timeout × attempts × servers.")
             :documentation ":STRICT (RFC 8310 §5): the server is authenticated or
 the query fails, never sent in clear. :OPPORTUNISTIC: an authentication failure
 goes on encrypted but unchecked, and when every server failed the FALLBACK
-resolver is asked; each step signals a DNS-PRIVACY-DOWNGRADE warning.")
+resolver is asked; each step signals a DNS-PRIVACY-DOWNGRADE warning.
+Each step is decided by *DNS-PRIVACY-POLICY* at the time of the query.")
    (fallback :initarg :fallback :initform nil :accessor resolver-fallback
              :documentation "Resolver for :OPPORTUNISTIC mode once every server
 failed (usually a plain one). Not allowed in :STRICT mode."))
   (:documentation "A resolver that asks a list of servers in turn. Subclasses
 implement RESOLVER-EXCHANGE."))
 
+(defun %privacy-decision (resolver downgrade &key server (time-left 1))
+  "The privacy policy's decision on DOWNGRADE (\"unauthenticated\" or \"cleartext\")."
+  (policy-protocol:evaluate-policy
+   *dns-privacy-policy*
+   (list :action downgrade
+         :resources (and server (list (princ-to-string server)))
+         :context (append (list (list "privacy" (string-downcase (resolver-privacy resolver))))
+                          (and (resolver-fallback resolver) (list (list "fallback")))
+                          (and (not (plusp time-left)) (list (list "no-time-left")))))))
+
+(defun %permitted-p (decision)
+  (eq :permit (policy-protocol:decision-effect decision)))
+
 (defmethod initialize-instance :after ((r server-resolver) &key)
-  (when (and (resolver-fallback r) (eq (resolver-privacy r) :strict))
-    (error 'dns-error :message "a fallback resolver needs :privacy :opportunistic; strict privacy never falls back")))
+  (when (resolver-fallback r)
+    (let ((decision (%privacy-decision r "cleartext")))
+      (unless (%permitted-p decision)
+        (error 'dns-error :message (format nil "a fallback resolver is never asked: ~a"
+                                           (policy-protocol:decision-feedback decision)))))))
 
 (defgeneric resolver-exchange (resolver server query &key timeout authenticate)
   (:documentation "Send QUERY (a DNS-MESSAGE) to SERVER once, wait at most
@@ -82,6 +121,20 @@ Signals DNS-TIMEOUT, DNS-FORMAT-ERROR or a DNS-TRANSPORT-ERROR."))
 
 (defparameter *retry-elsewhere-rcodes* '(:servfail :refused :notimp :formerr)
   "Response codes after which SERVER-RESOLVER asks the next server.")
+
+(defun %exchange-step (response failure)
+  "What the failover loop does after one exchange:
+:RETURN the response; :RETRY-ELSEWHERE (an rcode another server may not give:
+drop the server, keep the response); :RETRY-LATER (timed out: the same server
+next round); :AUTHENTICATION-FAILED (the privacy policy decides); :DROP-SERVER
+(any other failure below DNS)."
+  (cond ((null failure)
+         (if (member (dns-message-rcode response) *retry-elsewhere-rcodes*)
+             :retry-elsewhere
+             :return))
+        ((typep failure 'dns-tls-authentication-error) :authentication-failed)
+        ((typep failure 'dns-timeout) :retry-later)
+        (t :drop-server)))
 
 (defun %question-name (m) (let ((q (first (dns-message-questions m)))) (and q (dns-question-name q))))
 (defun %question-type (m) (let ((q (first (dns-message-questions m)))) (and q (dns-question-type q))))
@@ -108,14 +161,15 @@ the failover) with the TRY-NEXT-SERVER restart."
         servers)))
 
 (defun %ask-servers (resolver query)
-  "The failover loop → the response, or signals."
+  "The failover loop → (values response nil), or (values nil condition) with the
+condition to signal when no server answered."
   (let* ((servers (%ordered-servers resolver))
          (timeout (resolver-timeout resolver))
          (lifetime (or (resolver-lifetime resolver)
                        (* timeout (resolver-attempts resolver) (max 1 (length servers)))))
          (started (get-internal-real-time))
-         (opportunistic (eq (resolver-privacy resolver) :opportunistic))
          (errors '())
+         (refusals '())
          (error-response nil)
          (done '()))
     (flet ((left ()
@@ -126,49 +180,68 @@ the failover) with the TRY-NEXT-SERVER restart."
           (unless (member server done :test #'equal)
             (when (<= (left) 0)
               (return))
-            (multiple-value-bind (response failure)
-                (%exchange-once resolver server query (min timeout (left)) t)
-              (when (and failure opportunistic
-                         (typep failure 'dns-tls-authentication-error)
-                         (plusp (left)))
-                (warn 'dns-privacy-downgrade :kind :unauthenticated :server server
-                                             :cause failure)
-                (push (cons server failure) errors)
-                (multiple-value-setq (response failure)
-                  (%exchange-once resolver server query (min timeout (left)) nil)))
-              (cond (failure
-                     (push (cons server failure) errors)
-                     (unless (typep failure 'dns-timeout)
-                       (push server done)))
-                    ((member (dns-message-rcode response) *retry-elsewhere-rcodes*)
-                     (push server done)
-                     (setf error-response response)
-                     (push (cons server (make-condition 'dns-response-error
-                                                        :rcode (dns-message-rcode response)
-                                                        :response response))
-                           errors))
-                    (t (return-from %ask-servers response)))))))
-      (cond (error-response error-response)
+            (loop with authenticate = t
+                  for (response failure)
+                    = (multiple-value-list
+                       (%exchange-once resolver server query (min timeout (left)) authenticate))
+                  do (when failure (push (cons server failure) errors))
+                     (ecase (%exchange-step response failure)
+                       (:return (return-from %ask-servers (values response nil)))
+                       (:retry-elsewhere
+                        (push server done)
+                        (setf error-response response)
+                        (push (cons server (make-condition 'dns-response-error
+                                                           :rcode (dns-message-rcode response)
+                                                           :response response))
+                              errors)
+                        (return))
+                       (:retry-later (return))
+                       (:drop-server (push server done) (return))
+                       (:authentication-failed
+                        (let ((decision (%privacy-decision resolver "unauthenticated"
+                                                           :server server :time-left (left))))
+                          (cond ((and authenticate (%permitted-p decision))
+                                 (warn 'dns-privacy-downgrade :kind :unauthenticated
+                                                              :server server :cause failure
+                                                              :decision decision)
+                                 (setf authenticate nil))
+                                (t (push decision refusals)
+                                   (push server done)
+                                   (return))))))))))
+      (cond (error-response (values error-response nil))
             ((and errors (every (lambda (e) (typep (cdr e) 'dns-timeout)) errors))
-             (error 'dns-timeout :seconds lifetime
-                                 :name (%question-name query) :rr-type (%question-type query)))
-            (t (error 'dns-no-nameservers
-                      :errors (reverse errors)
-                      :name (%question-name query) :rr-type (%question-type query)
-                      :message (if errors
-                                   (princ-to-string (cdr (first errors)))
-                                   "no servers, or the lifetime was used up")))))))
+             (values nil (make-condition 'dns-timeout
+                                         :seconds lifetime :name (%question-name query)
+                                         :rr-type (%question-type query))))
+            (t (values nil (make-condition
+                            'dns-no-nameservers
+                            :errors (reverse errors) :refusals (reverse refusals)
+                            :name (%question-name query) :rr-type (%question-type query)
+                            :message (if errors
+                                         (princ-to-string (cdr (first errors)))
+                                         "no servers, or the lifetime was used up"))))))))
 
 (defmethod resolver-query ((r server-resolver) message)
   (let ((query (if (resolver-padding r)
                    (pad-message message :block (resolver-padding r))
                    message)))
-    (if (and (eq (resolver-privacy r) :opportunistic) (resolver-fallback r))
-        (handler-case (%ask-servers r query)
-          (dns-error (e)
-            (warn 'dns-privacy-downgrade :kind :cleartext :cause e)
-            (resolver-query (resolver-fallback r) message)))
-        (%ask-servers r query))))
+    (multiple-value-bind (response failure) (%ask-servers r query)
+      (cond (response response)
+            ((null (resolver-fallback r)) (error failure))
+            (t (let ((decision (%privacy-decision r "cleartext")))
+                 (cond ((%permitted-p decision)
+                        (warn 'dns-privacy-downgrade :kind :cleartext :cause failure
+                                                     :decision decision)
+                        (resolver-query (resolver-fallback r) message))
+                       ((typep failure 'dns-no-nameservers)
+                        (error 'dns-no-nameservers
+                               :errors (dns-no-nameservers-errors failure)
+                               :refusals (append (dns-no-nameservers-refusals failure)
+                                                 (list decision))
+                               :name (dns-error-name failure)
+                               :rr-type (dns-error-rr-type failure)
+                               :message (dns-error-message failure)))
+                       (t (error failure)))))))))
 
 (defmethod resolver-candidate-names ((r server-resolver) name)
   "resolv.conf rules: a name with a final dot alone; one with at least NDOTS

@@ -70,7 +70,11 @@ compression pointers, a label or name over its limit, junk after the last record
 
 (define-condition dns-no-nameservers (dns-error)
   ((errors :initarg :errors :initform nil :reader dns-no-nameservers-errors
-           :documentation "List of (server . condition), one per failed try."))
+           :documentation "List of (server . condition), one per failed try.")
+   (refusals :initarg :refusals :initform nil :reader dns-no-nameservers-refusals
+             :documentation "The privacy policy's forbid decisions
+(POLICY-PROTOCOL:DECISION) for the downgrades not taken, in order: why a server
+was not asked unauthenticated, why the fallback resolver was not asked."))
   (:report (lambda (c s)
              (format s "No name server could answer~@[ for ~a~]~@[ ~a~]~@[: ~a~]"
                      (dns-error-name c) (dns-error-rr-type c) (dns-error-message c))))
@@ -127,7 +131,10 @@ wrong host name, expired. Opportunistic privacy may go on without it."))
          :documentation ":UNAUTHENTICATED (encrypted, server not checked) or
 :CLEARTEXT (the plain fallback resolver).")
    (server :initarg :server :initform nil :reader dns-privacy-downgrade-server)
-   (cause :initarg :cause :initform nil :reader dns-privacy-downgrade-cause))
+   (cause :initarg :cause :initform nil :reader dns-privacy-downgrade-cause)
+   (decision :initarg :decision :initform nil :reader dns-privacy-downgrade-decision
+             :documentation "The privacy policy's permit (POLICY-PROTOCOL:DECISION):
+its rule and proof say why the downgrade was allowed."))
   (:report (lambda (c s)
              (format s "DNS privacy downgrade: ~a~@[ for ~a~]~@[ after: ~a~]"
                      (ecase (dns-privacy-downgrade-kind c)
