@@ -194,7 +194,7 @@ ignoring ASCII case, as in BIND and dnspython)."
   (%w16 w (dns-edns-udp-size edns))
   (%w8 w (ash rcode -4))
   (%w8 w (dns-edns-version edns))
-  (%w16 w (logior (dns-edns-flags edns) (if (dns-edns-dnssec-ok edns) #x8000 0)))
+  (%w16 w (dns-edns-flags edns))
   (%w16 w (loop for (nil . data) in (dns-edns-options edns) sum (+ 4 (length data))))
   (loop for (code . data) in (dns-edns-options edns)
         do (%w16 w code) (%w16 w (length data)) (%wbytes w data)))
@@ -250,7 +250,6 @@ ignoring ASCII case, as in BIND and dnspython)."
           (values :opt
                   (make-dns-edns :udp-size class
                                  :version (ldb (byte 8 16) ttl)
-                                 :dnssec-ok (logbitp 15 ttl)
                                  :flags (ldb (byte 16 0) ttl)
                                  :options (nreverse options))
                   (ldb (byte 8 24) ttl)))))

@@ -109,8 +109,7 @@ uncounted."
       (let ((q (first questions)))
         (handler-case (%key (dns-question-name q) (dns-question-type q)
                             (dns-question-class q)
-                            (and edns (or (dns-edns-dnssec-ok edns)
-                                          (logbitp 15 (dns-edns-flags edns))))
+                            (and edns (dns-edns-dnssec-ok edns))
                             (dns-message-cd message))
           (dns-syntax-error () nil))))))     ; the backend reports it its own way
 
