@@ -57,6 +57,7 @@
                (:file "resolve-test")
                (:file "servers-test")
                (:file "cache-test")
+               (:file "stale-test")
                (:file "parity-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
