@@ -39,8 +39,9 @@
     (setf (%reader-pos r) (+ p n))
     (subseq (%reader-buf r) p (+ p n))))
 
-(defun %read-labels (r)
-  "Read a possibly compressed name at the reader's position → labels."
+(defun %read-labels (r &key (pointers t))
+  "Read a possibly compressed name at the reader's position → labels. With POINTERS
+NIL a compression pointer is malformed (SVCB's TargetName, RFC 9460 §2.2)."
   (let* ((buf (%reader-buf r))
          (msg-end (length buf))
          (pos (%reader-pos r))
@@ -66,6 +67,8 @@
            (push (subseq buf (1+ pos) (+ pos 1 len)) labels)
            (incf pos (1+ len)))
           (3
+           (unless pointers
+             (%bad r "compression pointer in a name that is never compressed"))
            (when (> (+ pos 2) limit)
              (%bad r "compression pointer runs past the end"))
            (let ((target (logior (ash (ldb (byte 6 0) len) 8) (aref buf (1+ pos)))))
