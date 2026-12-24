@@ -73,3 +73,95 @@
   (ok (signals (encode-message
                 (make-dns-message :answers (list (make-record :txt "x" :data (list (make-string 256 :initial-element #\a))))))
                'dns-syntax-error)))
+
+(deftest-parametrize header-flag-alone
+    ((flag bit text) :ids ("qr" "aa" "tc" "rd" "ra" "ad" "cd")
+     (:qr 15 "QR") (:aa 10 "AA") (:tc 9 "TC") (:rd 8 "RD")
+     (:ra 7 "RA") (:ad 5 "AD") (:cd 4 "CD"))
+  ;; #20: each flag alone goes to its bit, comes back, and prints alone
+  (let* ((m (make-dns-message :id 1 flag t))
+         (octets (encode-message m))
+         (back (decode-message octets)))
+    (ok (= (ash 1 bit) (logior (ash (aref octets 2) 8) (aref octets 3))))
+    (ok (equal (format nil "flags ~a" text)
+               (find-if (lambda (line) (eql 0 (search "flags" line)))
+                        (uiop:split-string (message-text back) :separator '(#\Newline)))))
+    (ok (equalp m back))))
+
+;;; #15: a type stated once with DEFINE-RECORD-TYPE (a private-use code)
+(define-record-type test-uri-record 65280
+  (priority :u16)
+  (weight :u16)
+  (host :name :compress nil)
+  (address :ipv4)
+  (notes :strings))
+
+(define-record-type test-blob-record "TYPE65281"
+  (flag :u8)
+  (serial :u32 :accessor test-blob-number :initarg :number)
+  (address :ipv6)
+  (blob :octets))
+
+(deftest define-record-type-round-trip
+  (let* ((r (make-record 65280 "svc.example" :ttl 30 :priority 1 :weight 2
+                                             :host "Target.Example" :address "192.0.2.7"
+                                             :notes '("a b" "c")))
+         (b (make-record 65281 "svc.example" :flag 7 :number 70000
+                                             :address "2001:db8::5" :blob #(1 2 255)))
+         (m (make-dns-message :id 9 :answers (list r b)))
+         (answers (dns-message-answers (round-trip m)))
+         (back (first answers))
+         (bback (second answers)))
+    (ok (typep r 'test-uri-record))
+    (ok (typep back 'test-uri-record))
+    (ok (= 1 (test-uri-priority back)))
+    (ok (= 2 (test-uri-weight back)))
+    (ok (equal "Target.Example" (test-uri-host back)))
+    (ok (equal "192.0.2.7" (ip-protocol:ip-string (test-uri-address back))))
+    (ok (equalp (list (map 'vector #'char-code "a b") (map 'vector #'char-code "c"))
+                (test-uri-notes back)))
+    (ok (string= (record-text back)
+                 "svc.example. 30 IN TYPE65280 1 2 Target.Example. 192.0.2.7 \"a b\" \"c\""))
+    (ok (typep bback 'test-blob-record))
+    (ok (= 7 (test-blob-flag bback)))
+    (ok (= 70000 (test-blob-number bback)))
+    (ok (equalp #(1 2 255) (test-blob-blob bback)))
+    (ok (string= (rdata-text bback) "7 70000 2001:db8::5 0102ff"))))
+
+(deftest encode-refuses-bad-edns-options
+  (dolist (options (list (list (cons 65536 #()))
+                         (list (cons -1 #()))
+                         (list (cons 10 (make-array 65536 :element-type '(unsigned-byte 8)
+                                                          :initial-element 0)))))
+    (ok (signals (encode-message (make-dns-message :edns (make-dns-edns :options options)))
+                 'dns-syntax-error))))
+
+(deftest-parametrize encode-refuses-out-of-range
+    ((type args)
+     :ids ("mx-preference-high" "mx-preference-negative" "srv-priority" "srv-weight"
+           "srv-port" "srv-port-negative" "soa-serial" "soa-minimum-negative"
+           "ttl-high" "ttl-negative" "a-holds-ipv6" "aaaa-holds-ipv4" "txt-empty"
+           "txt-long" "mx-unbound" "srv-unbound" "generic-unbound")
+     (:mx '(:preference 65536 :exchange "mx.example.com"))
+     (:mx '(:preference -1 :exchange "mx.example.com"))
+     (:srv '(:priority 65536 :weight 0 :port 1 :target "t.example"))
+     (:srv '(:priority 0 :weight 65536 :port 1 :target "t.example"))
+     (:srv '(:priority 0 :weight 0 :port 65536 :target "t.example"))
+     (:srv '(:priority 0 :weight 0 :port -1 :target "t.example"))
+     (:soa '(:mname "a.example" :rname "b.example" :serial 4294967296
+             :refresh 1 :retry 1 :expire 1 :minimum 1))
+     (:soa '(:mname "a.example" :rname "b.example" :serial 1
+             :refresh 1 :retry 1 :expire 1 :minimum -1))
+     (:a '(:ttl 4294967296 :address "192.0.2.1"))
+     (:a '(:ttl -1 :address "192.0.2.1"))
+     (:a '(:address "2001:db8::1"))
+     (:aaaa '(:address "192.0.2.1"))
+     (:txt '(:data ()))
+     (:txt (list :data (list (make-string 256 :initial-element #\a))))
+     (:mx '())
+     (:srv '(:priority 1 :weight 1 :target "t.example"))
+     (4242 '()))
+  ;; #13: a value that does not fit its field is an error, never cut to the width
+  (ok (signals (encode-message
+                (make-dns-message :answers (list (apply #'make-record type "x.example" args))))
+               'dns-syntax-error)))

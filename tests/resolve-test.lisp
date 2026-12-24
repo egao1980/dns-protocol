@@ -60,6 +60,30 @@
                (mapcar #'ip-protocol:ip-string (resolve-addresses "v4only.example.com"))))
     (ok (equal '("host.example.com") (reverse-lookup "192.0.2.1")))))
 
+(deftest answer-records-type-designators
+  ;; #14: the same type designators as RESOLVE.
+  (let ((response (make-dns-message
+                   :answers (list (make-record :cname "www.example.com" :target "Example.COM")
+                                  (make-record :mx "example.com" :preference 10
+                                               :exchange "mx.example.com")))))
+    (dolist (type (list :mx "MX" "mx" 15 "TYPE15"))
+      (ok (= 1 (length (answer-records response "www.example.com" type)))
+          (format nil "type ~S" type)))
+    (ok (equal "Example.COM" (nth-value 1 (answer-records response "www.example.com" :mx))))
+    (ok (= 1 (length (answer-records response "www.example.com" :any))))
+    (ok (= 1 (length (answer-records response "www.example.com" "CNAME"))))
+    (ok (signals (answer-records response "www.example.com" "NOPE") 'dns-syntax-error)))
+  ;; a CNAME loop: no records, and the third value says the chain ran out
+  (let ((loop (make-dns-message
+               :answers (list (make-record :cname "a.example" :target "b.example")
+                              (make-record :cname "b.example" :target "a.example"))))
+        (nodata (make-dns-message :answers '())))
+    (multiple-value-bind (records final too-long) (answer-records loop "a.example" :a)
+      (declare (ignore final))
+      (ok (null records))
+      (ok too-long))
+    (ok (null (nth-value 2 (answer-records nodata "a.example" :a))))))
+
 (deftest resolve-conditions
   (let ((*dns-resolver* (fake)))
     (ok (signals (resolve "missing.example.com" :a) 'dns-name-error))
@@ -108,6 +132,12 @@
     (when (>= n 2) (setf (aref octets 0) #x12 (aref octets 1) #x34))
     octets))
 
+(defclass failing-secrets () ())
+
+(defmethod secrets-protocol:backend-random-bytes ((b failing-secrets) n)
+  (declare (ignore n))
+  (error 'secrets-protocol:secrets-error :message "no randomness"))
+
 (deftest message-ids-come-from-secrets-protocol
   ;; #10 (b): ids from the secrets backend's CSPRNG, not CL:RANDOM.
   (let* ((backend (make-instance 'counting-secrets))
@@ -117,9 +147,12 @@
     (ok (= 2 (counting-calls backend)))
     (ok (= 7 (dns-message-id (make-query "example.com" :a :id 7))))
     (ok (= 2 (counting-calls backend)) "an explicit id draws nothing"))
-  (let ((secrets-protocol:*secrets-backend* nil))
+  (let ((secrets-protocol:*secrets-backend* (make-instance 'failing-secrets)))
     (ok (signals (random-message-id) 'secrets-protocol:secrets-error)
-        "no secrets backend: an error, never a weak fallback"))
+        "the backend fails: an error, never a weak fallback"))
+  ;; #12: secrets-protocol 0.4.0 takes a NIL binding as the OS CSPRNG.
+  (let ((secrets-protocol:*secrets-backend* nil))
+    (ok (typep (random-message-id) '(unsigned-byte 16))))
   (ok (typep (random-message-id) '(unsigned-byte 16))))
 
 (deftest resolve-restarts

@@ -32,15 +32,27 @@ Names are strings without the final dot, in presentation form (`a\.b`,
 `srv-port`, `txt-data`, …). Types without a class here come back as
 `generic-record` with the raw `record-data`.
 
+A new type is one form *(0.5.0)*: its RDATA fields in wire order. It gets the
+class, the codec, `make-record`'s coercion and the presentation text.
+
+```lisp
+(dns-protocol:define-record-type naptr-like-record 65280
+  (order :u16) (preference :u16)
+  (replacement :name :compress nil))     ; accessors naptr-like-order, …
+```
+
+Field kinds: `:u8 :u16 :u32 :name :ipv4 :ipv6`, `:strings` (character-strings
+to the end) and `:octets` (the rest).
+
 `resolve` follows CNAMEs in the answer and applies the resolver's search list
 (`:search nil` turns it off).
 A candidate that exists with no records of the type (NODATA) does not end the
 search: the next one is asked, as glibc does; `dns-no-answer` names the first
 NODATA candidate when none had records.
 
-Query ids come from `secrets-protocol:random-bytes` (a CSPRNG). Load a secrets
-backend (`crypto-backend-ironclad`; the DoH and DoT backends load it) before
-`make-query` without `:id`, or it signals `secrets-protocol:secrets-error`.
+Query ids come from `secrets-protocol:random-bytes` (a CSPRNG): the bound
+`*secrets-backend*`, or the OS when it is `nil`. A backend that cannot supply
+the bytes signals `secrets-protocol:secrets-error`; there is no weaker fallback.
 
 ## Conditions
 
@@ -68,7 +80,9 @@ All are `dns-error`s.
 `make-query`, `encode-message`, `decode-message`, `message-text` (dnspython's
 `Message.to_text()` form). EDNS0 (`dns-edns`: payload size, DO bit, options,
 extended rcodes). Names are compressed when encoding (not the SRV target, RFC
-2782).
+2782). A field value that does not fit (a port over 65535, a negative TTL, an
+IPv6 address in an A record, an empty TXT, a missing field) signals
+`dns-syntax-error` naming the record and the field; nothing is cut to width.
 
 Decoding is for untrusted input: every read is bounds-checked, compression
 pointers must point backward (no loops), label and name limits hold, RDATA
@@ -105,6 +119,12 @@ server, one try). The class does the rest, the same for every transport:
   server failed the `:fallback` resolver (a plain one) is asked. Each step
   warns with `dns-privacy-downgrade` (`dns-privacy-downgrade-kind`:
   `:unauthenticated` or `:cleartext`). A `:fallback` in strict mode is an error.
+- Both downgrades are decided by one policy, `*dns-privacy-policy*`
+  (policy-protocol), at the time of the query: strict mode is a forbid rule,
+  also after `(setf resolver-privacy)`. The decision travels with the
+  outcome: `dns-privacy-downgrade-decision` (the permit),
+  `dns-no-nameservers-refusals` (the forbids). `policy-protocol:policy-explain`
+  prints why.
 
 Each failed exchange is announced with `dns-exchange-failed`, a plain
 condition (`signal`, so a `handler-case` on `error` around `resolve` does not
@@ -143,6 +163,15 @@ When every server failed: `dns-no-nameservers` with each `(server . error)`.
 - IDNA: convert internationalized names to A-labels first (`cl-stack-idna`).
 
 ## Changes
+
+- 0.5.0: `define-record-type` (#15); the encoder refuses values that do not
+  fit their field (#13); `answer-records` takes a type keyword, code or text,
+  third value: CNAME chain too long (#14); `server-resolver`'s privacy
+  downgrades decided by `*dns-privacy-policy*`, with the decisions in the
+  conditions (#18); one table for header flags and sections (#20); A / AAAA
+  through ip-protocol 0.3.0's octets API (#17); needs `secrets-protocol` 0.4.0,
+  where a `nil` backend means the OS CSPRNG (#12). New dependencies:
+  `policy-protocol`, `logic-backend-datalog`.
 
 - 0.4.0: the search list goes on after NODATA; `random-message-id` draws from
   secrets-protocol's CSPRNG (new dependency `secrets-protocol` 0.2.0) instead

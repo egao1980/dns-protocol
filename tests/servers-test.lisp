@@ -159,3 +159,35 @@
   (testing "no fallback given: the error stands"
     (ok (signals (resolve "a.example" :a :resolver (scripted '(:dead) :privacy :opportunistic))
                  'dns-no-nameservers))))
+
+;;; #18: the privacy decisions come from one policy, and say why.
+(defun rule-id (decision)
+  (policy-protocol:policy-rule-id (policy-protocol:decision-rule decision)))
+
+(deftest privacy-decisions-explained
+  (testing "a strict refusal names its rule"
+    (let ((r (scripted '(:bad-cert))))
+      (handler-case (progn (resolve "a.example" :a :resolver r) (ok nil))
+        (dns-no-nameservers (e)
+          (let ((refusals (dns-no-nameservers-refusals e)))
+            (ok (= 1 (length refusals)))
+            (ok (eq :forbid (policy-protocol:decision-effect (first refusals))))
+            (ok (equal "strict-privacy" (rule-id (first refusals)))))))))
+  (testing "a downgrade names its rule"
+    (let ((r (scripted '(:bad-cert) :privacy :opportunistic))
+          (decisions '()))
+      (handler-bind ((dns-privacy-downgrade
+                       (lambda (w)
+                         (push (dns-privacy-downgrade-decision w) decisions)
+                         (muffle-warning w))))
+        (ok (resolve "a.example" :a :resolver r)))
+      (ok (equal '("opportunistic-unauthenticated") (mapcar #'rule-id decisions)))
+      (ok (eq :permit (policy-protocol:decision-effect (first decisions))))))
+  (testing "strict set after construction refuses the fallback too"
+    (let* ((plain (scripted '(:ok)))
+           (r (scripted '(:dead) :privacy :opportunistic :fallback plain)))
+      (setf (resolver-privacy r) :strict)
+      (handler-case (progn (resolve "a.example" :a :resolver r) (ok nil))
+        (dns-no-nameservers (e)
+          (ok (equal '("strict-privacy") (mapcar #'rule-id (dns-no-nameservers-refusals e))))))
+      (ok (null (asked plain))))))

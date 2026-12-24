@@ -82,15 +82,35 @@
 (defun %read-name (r)
   (labels-name (%read-labels r)))
 
+(defun %read-rest (r)
+  "The octets up to the reader's end."
+  (%octets r (- (%reader-end r) (%reader-pos r))))
+
+(defun %read-character-strings (r)
+  "One or more <character-string>s up to the reader's end."
+  (when (= (%reader-pos r) (%reader-end r))
+    (%bad r "no character-string in the RDATA"))
+  (loop while (< (%reader-pos r) (%reader-end r))
+        collect (%octets r (%u8 r))))
+
 ;;; --- writer -----------------------------------------------------------------------
 
 (defstruct (%writer (:constructor %make-writer ()))
   (buf (make-array 512 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
   (names (make-hash-table :test 'equalp)))
 
-(defun %w8 (w b) (vector-push-extend b (%writer-buf w)))
-(defun %w16 (w n) (%w8 w (ldb (byte 8 8) n)) (%w8 w (ldb (byte 8 0) n)))
-(defun %w32 (w n) (%w16 w (ldb (byte 16 16) n)) (%w16 w (ldb (byte 16 0) n)))
+(defun %w8 (w b)
+  (unless (typep b '(unsigned-byte 8))
+    (error 'dns-syntax-error :message (format nil "~s does not fit in one octet" b)))
+  (vector-push-extend b (%writer-buf w)))
+(defun %w16 (w n)
+  (unless (typep n 'u16)
+    (error 'dns-syntax-error :message (format nil "~s does not fit in 16 bits" n)))
+  (%w8 w (ldb (byte 8 8) n)) (%w8 w (ldb (byte 8 0) n)))
+(defun %w32 (w n)
+  (unless (typep n 'u32)
+    (error 'dns-syntax-error :message (format nil "~s does not fit in 32 bits" n)))
+  (%w16 w (ldb (byte 16 16) n)) (%w16 w (ldb (byte 16 0) n)))
 (defun %wbytes (w octets) (loop for b across octets do (%w8 w b)))
 (defun %wpos (w) (fill-pointer (%writer-buf w)))
 
@@ -116,73 +136,29 @@ ignoring ASCII case, as in BIND and dnspython)."
 (defgeneric %read-rdata (record reader length)
   (:documentation "Fill RECORD's data slots from READER (LENGTH octets)."))
 
-(defmethod %write-rdata ((r a-record) w)
-  (%w32 w (ip-protocol:ip-integer (record-address r))))
-(defmethod %read-rdata ((r a-record) rd length)
-  (unless (= length 4) (%bad rd "A RDATA of ~d octets" length))
-  (setf (record-address r) (make-instance 'ip-protocol:ipv4-address :value (%u32 rd))))
-
-(defmethod %write-rdata ((r aaaa-record) w)
-  (let ((v (ip-protocol:ip-integer (record-address r))))
-    (loop for i from 15 downto 0 do (%w8 w (ldb (byte 8 (* 8 i)) v)))))
-(defmethod %read-rdata ((r aaaa-record) rd length)
-  (unless (= length 16) (%bad rd "AAAA RDATA of ~d octets" length))
-  (setf (record-address r)
-        (make-instance 'ip-protocol:ipv6-address
-                       :value (loop with v = 0 repeat 16
-                                    do (setf v (logior (ash v 8) (%u8 rd)))
-                                    finally (return v)))))
-
-(defmethod %write-rdata ((r name-record) w)
-  (%write-name w (record-target r)))
-(defmethod %read-rdata ((r name-record) rd length)
-  (declare (ignore length))
-  (setf (record-target r) (%read-name rd)))
-
-(defmethod %write-rdata ((r mx-record) w)
-  (%w16 w (mx-preference r))
-  (%write-name w (mx-exchange r)))
-(defmethod %read-rdata ((r mx-record) rd length)
-  (declare (ignore length))
-  (setf (mx-preference r) (%u16 rd)
-        (mx-exchange r) (%read-name rd)))
-
-(defmethod %write-rdata ((r srv-record) w)
-  (%w16 w (srv-priority r)) (%w16 w (srv-weight r)) (%w16 w (srv-port r))
-  ;; RFC 2782: the target is not compressed
-  (%write-name w (srv-target r) :compress nil))
-(defmethod %read-rdata ((r srv-record) rd length)
-  (declare (ignore length))
-  (setf (srv-priority r) (%u16 rd) (srv-weight r) (%u16 rd) (srv-port r) (%u16 rd)
-        (srv-target r) (%read-name rd)))
-
-(defmethod %write-rdata ((r soa-record) w)
-  (%write-name w (soa-mname r))
-  (%write-name w (soa-rname r))
-  (dolist (f (list #'soa-serial #'soa-refresh #'soa-retry #'soa-expire #'soa-minimum))
-    (%w32 w (funcall f r))))
-(defmethod %read-rdata ((r soa-record) rd length)
-  (declare (ignore length))
-  (setf (soa-mname r) (%read-name rd) (soa-rname r) (%read-name rd)
-        (soa-serial r) (%u32 rd) (soa-refresh r) (%u32 rd) (soa-retry r) (%u32 rd)
-        (soa-expire r) (%u32 rd) (soa-minimum r) (%u32 rd)))
-
-(defmethod %write-rdata ((r txt-record) w)
-  (dolist (o (txt-data r))
-    (unless (< (length o) 256)
-      (error 'dns-syntax-error :message "TXT string longer than 255 octets"))
-    (%w8 w (length o))
-    (%wbytes w o)))
-(defmethod %read-rdata ((r txt-record) rd length)
-  (when (zerop length) (%bad rd "empty TXT RDATA"))
-  (setf (txt-data r)
-        (loop while (< (%reader-pos rd) (%reader-end rd))
-              collect (%octets rd (%u8 rd)))))
-
-(defmethod %write-rdata ((r generic-record) w)
-  (%wbytes w (record-data r)))
-(defmethod %read-rdata ((r generic-record) rd length)
-  (setf (record-data r) (%octets rd length)))
+(defmethod %write-rdata ((r dns-record) w)
+  (loop for (slot kind-name nil compress) in (%record-layout r)
+        for kind = (%field-kind kind-name)
+        do (unless (slot-boundp r slot)
+             (error 'dns-syntax-error
+                    :message (format nil "~a record ~a has no ~(~a~)"
+                                     (rr-type-text (record-type r)) (record-name r) slot)))
+           (let ((value (slot-value r slot)))
+             (unless (funcall (%field-kind-valid kind) value)
+               (error 'dns-syntax-error
+                      :message (format nil "~a record ~a: ~(~a~) ~s is not ~a"
+                                       (rr-type-text (record-type r)) (record-name r)
+                                       slot value (%field-kind-what kind))))
+             (funcall (%field-kind-write kind) w value :compress compress))))
+(defmethod %read-rdata ((r dns-record) rd length)
+  (let* ((layout (%record-layout r))
+         (kinds (mapcar (lambda (f) (%field-kind (second f))) layout))
+         (sizes (mapcar #'%field-kind-size kinds)))
+    (when (and sizes (every #'identity sizes) (/= length (reduce #'+ sizes)))
+      (%bad rd "~a RDATA of ~d octets" (rr-type-text (record-type r)) length))
+    (loop for (slot) in layout
+          for kind in kinds
+          do (setf (slot-value r slot) (funcall (%field-kind-read kind) rd)))))
 
 ;;; --- records and messages ---------------------------------------------------------
 
@@ -190,7 +166,12 @@ ignoring ASCII case, as in BIND and dnspython)."
   (%write-name w (record-name r))
   (%w16 w (rr-type-code (record-type r)))
   (%w16 w (rr-class-code (record-class r)))
-  (%w32 w (record-ttl r))
+  (let ((ttl (record-ttl r)))
+    (unless (typep ttl 'u32)
+      (error 'dns-syntax-error
+             :message (format nil "~a record ~a: TTL ~s is not an integer from 0 to 4294967295"
+                              (rr-type-text (record-type r)) (record-name r) ttl)))
+    (%w32 w ttl))
   (let ((at (%wpos w)))
     (%w16 w 0)
     (%write-rdata r w)
@@ -221,26 +202,19 @@ ignoring ASCII case, as in BIND and dnspython)."
     (when (and (> rcode 15) (null edns))
       (error 'dns-syntax-error :message "an extended rcode needs EDNS"))
     (%w16 w (dns-message-id m))
-    (%w16 w (logior (if (dns-message-qr m) #x8000 0)
+    (%w16 w (logior (%flags-word m)
                     (ash (opcode-code (dns-message-opcode m)) 11)
-                    (if (dns-message-aa m) #x0400 0)
-                    (if (dns-message-tc m) #x0200 0)
-                    (if (dns-message-rd m) #x0100 0)
-                    (if (dns-message-ra m) #x0080 0)
-                    (if (dns-message-ad m) #x0020 0)
-                    (if (dns-message-cd m) #x0010 0)
                     (ldb (byte 4 0) rcode)))
     (%w16 w (length (dns-message-questions m)))
-    (%w16 w (length (dns-message-answers m)))
-    (%w16 w (length (dns-message-authority m)))
-    (%w16 w (+ (length (dns-message-additional m)) (if edns 1 0)))
+    (loop for (nil accessor initarg) in *sections*
+          do (%w16 w (+ (length (funcall accessor m))
+                        (if (and edns (eq initarg :additional)) 1 0))))
     (dolist (q (dns-message-questions m))
       (%write-name w (dns-question-name q))
       (%w16 w (rr-type-code (dns-question-type q)))
       (%w16 w (rr-class-code (dns-question-class q))))
-    (dolist (r (dns-message-answers m)) (%write-record w r))
-    (dolist (r (dns-message-authority m)) (%write-record w r))
-    (dolist (r (dns-message-additional m)) (%write-record w r))
+    (loop for (nil accessor) in *sections*
+          do (dolist (r (funcall accessor m)) (%write-record w r)))
     (when edns (%write-opt w edns rcode))
     (when (> (%wpos w) #xFFFF)
       (error 'dns-syntax-error :message "message longer than 65535 octets"))
@@ -298,44 +272,40 @@ DNS-FORMAT-ERROR with the octet offset; input longer than MAX-SIZE too."
       (%bad r "message of ~d octets is shorter than the header" (length buf)))
     (let* ((id (%u16 r))
            (flags (%u16 r))
-           (qd (%u16 r)) (an (%u16 r)) (ns (%u16 r)) (ar (%u16 r))
+           (qd (%u16 r))
+           (counts (loop repeat (length *sections*) collect (%u16 r)))
            (edns nil)
            (high-rcode 0))
       ;; cheap bound before allocating: a question takes ≥ 5 octets, a record ≥ 11
-      (when (> (+ (* 5 qd) (* 11 (+ an ns ar))) (- (length buf) 12))
-        (%bad r "section counts (~d ~d ~d ~d) do not fit in ~d octets"
-              qd an ns ar (length buf)))
-      (let* ((questions (loop repeat qd
-                              collect (let ((name (%read-name r)))
-                                        (%make-dns-question name (rr-type-keyword (%u16 r))
-                                                            (rr-class-keyword (%u16 r))))))
-             (answers '()) (authority '()) (additional '()))
+      (when (> (+ (* 5 qd) (* 11 (reduce #'+ counts))) (- (length buf) 12))
+        (%bad r "section counts (~d~{ ~d~}) do not fit in ~d octets"
+              qd counts (length buf)))
+      (let ((questions (loop repeat qd
+                             collect (let ((name (%read-name r)))
+                                       (%make-dns-question name (rr-type-keyword (%u16 r))
+                                                           (rr-class-keyword (%u16 r))))))
+            (sections '()))
         (flet ((section (count where)
                  (loop repeat count
                        for at = (%reader-pos r)
-                       collect (multiple-value-bind (rec opt high) (%read-record r)
-                                 (if (eq rec :opt)
-                                     (progn
-                                       (unless (eq where :additional)
-                                         (setf (%reader-pos r) at)
-                                         (%bad r "OPT record outside the additional section"))
-                                       (when edns
-                                         (setf (%reader-pos r) at)
-                                         (%bad r "more than one OPT record"))
-                                       (setf edns opt high-rcode high)
-                                       nil)
-                                     rec)))))
-          (setf answers (section an :answer)
-                authority (section ns :authority)
-                additional (remove nil (section ar :additional))))
+                       for (rec opt high) = (multiple-value-list (%read-record r))
+                       if (eq rec :opt)
+                         do (unless (eq where :additional)
+                              (setf (%reader-pos r) at)
+                              (%bad r "OPT record outside the additional section"))
+                            (when edns
+                              (setf (%reader-pos r) at)
+                              (%bad r "more than one OPT record"))
+                            (setf edns opt high-rcode high)
+                       else collect rec)))
+          (loop for (nil nil initarg) in *sections*
+                for count in counts
+                do (setf sections (list* (section count initarg) initarg sections))))
         (unless (= (%reader-pos r) (length buf))
           (%bad r "~d octet~:p after the last record" (- (length buf) (%reader-pos r))))
-        (make-dns-message
-         :id id
-         :qr (logbitp 15 flags)
-         :opcode (opcode-keyword (ldb (byte 4 11) flags))
-         :aa (logbitp 10 flags) :tc (logbitp 9 flags) :rd (logbitp 8 flags)
-         :ra (logbitp 7 flags) :ad (logbitp 5 flags) :cd (logbitp 4 flags)
-         :rcode (rcode-keyword (logior (ash high-rcode 4) (ldb (byte 4 0) flags)))
-         :questions questions :answers answers :authority authority
-         :additional additional :edns edns)))))
+        (apply #'make-dns-message
+               :id id
+               :opcode (opcode-keyword (ldb (byte 4 11) flags))
+               :rcode (rcode-keyword (logior (ash high-rcode 4) (ldb (byte 4 0) flags)))
+               :questions questions :edns edns
+               (append (reverse sections) (%flags-initargs flags)))))))
