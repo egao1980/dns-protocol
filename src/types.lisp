@@ -33,7 +33,7 @@
                       :message (format nil "~a ~d out of range" what value)))
              value)
     (keyword (or (cdr (assoc value table))
-                 (error 'dns-syntax-error :message (format nil "unknown ~a ~s" what value))))
+                 (error 'dns-syntax-error :message (%text "unknown ~a ~s" what value))))
     (string (%code table what (%parse-mnemonic value table what (string-upcase what)) bits))))
 
 (defun %parse-mnemonic (string table what prefix)
@@ -71,7 +71,7 @@
 (defun rcode-code (rcode)
   (if (integerp rcode) rcode (or (cdr (assoc rcode *rcodes*))
                                  (error 'dns-syntax-error
-                                        :message (format nil "unknown rcode ~s" rcode)))))
+                                        :message (%text "unknown rcode ~s" rcode)))))
 
 (defun opcode-keyword (code)
   (%symbol *opcodes* code))
@@ -79,7 +79,7 @@
 (defun opcode-code (opcode)
   (if (integerp opcode) opcode (or (cdr (assoc opcode *opcodes*))
                                    (error 'dns-syntax-error
-                                          :message (format nil "unknown opcode ~s" opcode)))))
+                                          :message (%text "unknown opcode ~s" opcode)))))
 
 (defun %mnemonic-text (value prefix)
   (if (integerp value) (format nil "~a~d" prefix value) (symbol-name value)))

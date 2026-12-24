@@ -1,5 +1,12 @@
 (in-package #:dns-protocol)
 
+(defun %text (control &rest args)
+  "FORMAT nil CONTROL ARGS for a condition message. *PRINT-READABLY* is off:
+a caller under WITH-STANDARD-IO-SYNTAX (a server thread, say) gets the DNS
+condition, not PRINT-NOT-READABLE for a value such as an IP address."
+  (let ((*print-readably* nil))
+    (apply #'format nil control args)))
+
 (defgeneric server-label (server)
   (:documentation "A short text naming SERVER (a name server of a SERVER-RESOLVER) in
 reports and policy decisions. The default prints (host . port) as host:port and

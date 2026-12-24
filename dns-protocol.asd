@@ -52,6 +52,7 @@
                (:file "malformed-test")
                (:file "svcb-test")
                (:file "svcb-defaults-test")
+               (:file "print-readably-test")
                (:file "resolve-test")
                (:file "servers-test")
                (:file "cache-test")
