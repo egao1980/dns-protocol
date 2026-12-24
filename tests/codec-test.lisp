@@ -41,6 +41,25 @@
     (ok (= 5060 (srv-port (fifth (dns-message-answers back)))))
     (ok (string= (record-text (third records)) "example.com. 300 IN MX 10 mail.example.com."))))
 
+(deftest edns-do-bit-has-one-home
+  (testing "#22: clearing DO with the setter clears it on the wire"
+    (let* ((q (decode-message (encode-message (make-query "a.example" :a :id 1 :dnssec-ok t))))
+           (e (dns-message-edns q)))
+      (ok (dns-edns-dnssec-ok e))
+      (setf (dns-edns-dnssec-ok e) nil)
+      (ok (= 0 (dns-edns-flags e)))
+      (ok (not (dns-edns-dnssec-ok (dns-message-edns (round-trip q)))))))
+  (testing "setting it sets bit 15 and keeps the other flags"
+    (let ((e (make-dns-edns :flags 1)))
+      (setf (dns-edns-dnssec-ok e) t)
+      (ok (= #x8001 (dns-edns-flags e)))
+      (ok (= #x8001 (dns-edns-flags (dns-message-edns
+                                     (round-trip (make-dns-message :id 2 :edns e))))))))
+  (testing "the constructor keeps :dnssec-ok"
+    (ok (= #x8000 (dns-edns-flags (make-dns-edns :dnssec-ok t))))
+    (ok (= 0 (dns-edns-flags (make-dns-edns :flags #x8000 :dnssec-ok nil))))
+    (ok (dns-edns-dnssec-ok (make-dns-edns :flags #x8000)))))
+
 (deftest compression
   (let* ((m (make-dns-message
              :answers (loop for i below 3

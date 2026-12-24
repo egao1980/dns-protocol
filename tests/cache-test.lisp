@@ -310,3 +310,73 @@
     (let ((c (resolver-cache r)))
       (ok (= 200 (+ (dns-cache-hits c) (dns-cache-misses c))))
       (ok (<= (dns-cache-size c) 16)))))
+
+;;; #30: review follow-ups.
+
+(deftest cache-key-has-do-and-cd
+  (let* ((*now* 0)
+         (r (cached)))
+    (query (make-query "a.example" :a) :resolver r)
+    (query (make-query "a.example" :a :dnssec-ok t) :resolver r)
+    (ok (= 2 (zone-asked r)) "a DNSSEC-OK query does not get the plain answer")
+    (query (make-query "a.example" :a :checking-disabled t) :resolver r)
+    (ok (= 3 (zone-asked r)) "nor does a CD query")
+    (query (make-query "a.example" :a :dnssec-ok t) :resolver r)
+    (ok (= 3 (zone-asked r)) "the same bits hit")
+    (ok (= 3 (dns-cache-flush (resolver-cache r) :name "a.example" :type :a))
+        "flush by name and type drops every DO / CD variant")))
+
+(deftest cache-bad-hit-is-a-miss
+  (let* ((*now* 0)
+         (r (cached))
+         (c (resolver-cache r)))
+    (resolve "a.example" :a :resolver r)
+    ;; spoil the stored octets: the next lookup cannot decode them
+    (maphash (lambda (k e) (declare (ignore k))
+               (fill (dns-protocol::%entry-octets e) 255))
+             (slot-value c 'dns-protocol::table))
+    (resolve "a.example" :a :resolver r)
+    (ok (= 2 (zone-asked r)))
+    (ok (= 0 (dns-cache-hits c)))
+    (ok (= 2 (dns-cache-misses c)))
+    (resolve "a.example" :a :resolver r)
+    (ok (= 1 (dns-cache-hits c)) "the fresh answer replaced the spoilt one")))
+
+(deftest cache-lru-ring
+  (let* ((*now* 0)
+         (r (cached :max-entries 3))
+         (c (resolver-cache r)))
+    (dotimes (i 50)
+      (resolve (format nil "x~d.example" i) :a :resolver r))
+    (ok (= 3 (dns-cache-size c)))
+    (resolve "x47.example" :a :resolver r)
+    (ok (= 50 (zone-asked r)) "the last three stay")
+    (resolve "x50.example" :a :resolver r)   ; evicts x48: x47 was used
+    (resolve "x47.example" :a :resolver r)
+    (resolve "x49.example" :a :resolver r)
+    (ok (= 51 (zone-asked r)))
+    (resolve "x48.example" :a :resolver r)
+    (ok (= 52 (zone-asked r)))
+    (ok (= 1 (dns-cache-flush c :name "x47.example")))
+    (ok (= 2 (dns-cache-size c)))))
+
+(defclass downgrading-resolver (zone-resolver) ()
+  (:documentation "Warns DNS-PRIVACY-DOWNGRADE on every answer, as an opportunistic
+SERVER-RESOLVER does after a failed authentication."))
+
+(defmethod resolver-query ((r downgrading-resolver) message)
+  (warn 'dns-privacy-downgrade :kind :cleartext)
+  (call-next-method))
+
+(deftest cache-hit-warns-downgrade-again
+  (let* ((*now* 0)
+         (r (make-instance 'downgrading-resolver
+                           :cache (make-dns-cache :clock #'test-clock)))
+         (count 0))
+    (handler-bind ((dns-privacy-downgrade
+                     (lambda (w) (incf count) (muffle-warning w))))
+      (resolve "a.example" :a :resolver r)
+      (resolve "a.example" :a :resolver r)
+      (resolve "a.example" :a :resolver r))
+    (ok (= 1 (zone-asked r)))
+    (ok (= 3 count) "each answer from the downgraded exchange warns")))

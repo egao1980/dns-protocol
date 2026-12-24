@@ -14,7 +14,7 @@
 
 (defun %bad (r fmt &rest args)
   (error 'dns-format-error :offset (and r (%reader-pos r))
-                           :message (apply #'format nil fmt args)))
+                           :message (apply #'%text fmt args)))
 
 (defun %need (r n)
   (when (> (+ (%reader-pos r) n) (%reader-end r))
@@ -104,15 +104,15 @@ NIL a compression pointer is malformed (SVCB's TargetName, RFC 9460 §2.2)."
 
 (defun %w8 (w b)
   (unless (typep b '(unsigned-byte 8))
-    (error 'dns-syntax-error :message (format nil "~s does not fit in one octet" b)))
+    (error 'dns-syntax-error :message (%text "~s does not fit in one octet" b)))
   (vector-push-extend b (%writer-buf w)))
 (defun %w16 (w n)
   (unless (typep n 'u16)
-    (error 'dns-syntax-error :message (format nil "~s does not fit in 16 bits" n)))
+    (error 'dns-syntax-error :message (%text "~s does not fit in 16 bits" n)))
   (%w8 w (ldb (byte 8 8) n)) (%w8 w (ldb (byte 8 0) n)))
 (defun %w32 (w n)
   (unless (typep n 'u32)
-    (error 'dns-syntax-error :message (format nil "~s does not fit in 32 bits" n)))
+    (error 'dns-syntax-error :message (%text "~s does not fit in 32 bits" n)))
   (%w16 w (ldb (byte 16 16) n)) (%w16 w (ldb (byte 16 0) n)))
 (defun %wbytes (w octets) (loop for b across octets do (%w8 w b)))
 (defun %wpos (w) (fill-pointer (%writer-buf w)))
@@ -153,7 +153,7 @@ ignoring ASCII case, as in BIND and dnspython)."
                                        (rr-type-text (record-type r)) (record-name r) slot
                                        (if (typep value 'ip-protocol:ip-address)
                                            (ip-protocol:ip-string value)
-                                           (prin1-to-string value))
+                                           (%text "~s" value))
                                        (%field-kind-what kind))))
              (funcall (%field-kind-write kind) w value :compress compress))))
 (defmethod %read-rdata ((r dns-record) rd length)
@@ -175,8 +175,8 @@ ignoring ASCII case, as in BIND and dnspython)."
   (let ((ttl (record-ttl r)))
     (unless (typep ttl 'u32)
       (error 'dns-syntax-error
-             :message (format nil "~a record ~a: TTL ~s is not an integer from 0 to 4294967295"
-                              (rr-type-text (record-type r)) (record-name r) ttl)))
+             :message (%text "~a record ~a: TTL ~s is not an integer from 0 to 4294967295"
+                             (rr-type-text (record-type r)) (record-name r) ttl)))
     (%w32 w ttl))
   (let ((at (%wpos w)))
     (%w16 w 0)
@@ -194,7 +194,7 @@ ignoring ASCII case, as in BIND and dnspython)."
   (%w16 w (dns-edns-udp-size edns))
   (%w8 w (ash rcode -4))
   (%w8 w (dns-edns-version edns))
-  (%w16 w (logior (dns-edns-flags edns) (if (dns-edns-dnssec-ok edns) #x8000 0)))
+  (%w16 w (dns-edns-flags edns))
   (%w16 w (loop for (nil . data) in (dns-edns-options edns) sum (+ 4 (length data))))
   (loop for (code . data) in (dns-edns-options edns)
         do (%w16 w code) (%w16 w (length data)) (%wbytes w data)))
@@ -250,7 +250,6 @@ ignoring ASCII case, as in BIND and dnspython)."
           (values :opt
                   (make-dns-edns :udp-size class
                                  :version (ldb (byte 8 16) ttl)
-                                 :dnssec-ok (logbitp 15 ttl)
                                  :flags (ldb (byte 16 0) ttl)
                                  :options (nreverse options))
                   (ldb (byte 8 24) ttl)))))

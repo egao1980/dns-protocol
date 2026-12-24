@@ -1,5 +1,12 @@
 (in-package #:dns-protocol)
 
+(defun %text (control &rest args)
+  "FORMAT nil CONTROL ARGS for a condition message. *PRINT-READABLY* is off:
+a caller under WITH-STANDARD-IO-SYNTAX (a server thread, say) gets the DNS
+condition, not PRINT-NOT-READABLE for a value such as an IP address."
+  (let ((*print-readably* nil))
+    (apply #'format nil control args)))
+
 (defgeneric server-label (server)
   (:documentation "A short text naming SERVER (a name server of a SERVER-RESOLVER) in
 reports and policy decisions. The default prints (host . port) as host:port and
@@ -158,11 +165,21 @@ it was asked for. Signalled with WARN; MUFFLE-WARNING silences it."))
 (define-condition dns-exchange-failed (condition)
   ((server :initarg :server :reader dns-exchange-failed-server)
    (error :initarg :error :reader dns-exchange-failed-error
-          :documentation "The DNS-ERROR of that exchange."))
+          :documentation "The DNS-ERROR of that exchange.")
+   (attempt :initarg :attempt :initform 1 :reader dns-exchange-failed-attempt
+            :documentation "The round over the servers, from 1.")
+   (time-left :initarg :time-left :initform nil :reader dns-exchange-failed-time-left
+              :documentation "Seconds left of the resolver's lifetime for this query."))
   (:report (lambda (c s)
-             (format s "Exchange with ~a failed: ~a"
-                     (dns-exchange-failed-server c) (dns-exchange-failed-error c))))
+             (format s "Exchange with ~a failed (round ~d): ~a"
+                     (dns-exchange-failed-server c) (dns-exchange-failed-attempt c)
+                     (dns-exchange-failed-error c))))
   (:documentation "Signalled (SIGNAL, not ERROR) by SERVER-RESOLVER when one
-exchange with one server failed, before it asks the next. Restart
-TRY-NEXT-SERVER; RESOLVE's USE-VALUE and RETRY are there too. Declining also
-moves on."))
+exchange with one server failed. Restarts, around that one exchange:
+
+- TRY-NEXT-SERVER: this server is not asked again for this query.
+- RETRY-EXCHANGE: ask the same server again now, within the lifetime.
+- USE-VALUE: a DNS-MESSAGE taken as this server's response.
+
+Declining is the usual failover: a timed-out server is asked again next round,
+one that failed below DNS is not. RESOLVE's USE-VALUE and RETRY are further out."))

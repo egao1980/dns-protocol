@@ -13,13 +13,28 @@
                       (rr-type-keyword (rr-type-code type))
                       (rr-class-keyword (rr-class-code class))))
 
-(defstruct dns-edns
+(defstruct (dns-edns (:constructor %make-dns-edns (version udp-size flags options)))
   "The OPT pseudo-record of EDNS0."
   (version 0 :type (unsigned-byte 8))
   (udp-size 1232 :type u16)
-  (dnssec-ok nil)
   (flags 0 :type u16)                   ; the 16 EDNS flag bits (DO is bit 15)
   (options '() :type list))             ; list of (code . octets)
+
+(defun dns-edns-dnssec-ok (edns)
+  "True when EDNS has the DO bit (bit 15 of its flags, RFC 3225)."
+  (logbitp 15 (dns-edns-flags edns)))
+
+(defun (setf dns-edns-dnssec-ok) (value edns)
+  (setf (ldb (byte 1 15) (dns-edns-flags edns)) (if value 1 0))
+  value)
+
+(defun make-dns-edns (&key (version 0) (udp-size 1232) (flags 0)
+                        (dnssec-ok nil dnssec-ok-p) (options '()))
+  "An OPT pseudo-record. DNSSEC-OK, when given, sets or clears bit 15 of FLAGS."
+  (let ((e (%make-dns-edns version udp-size flags options)))
+    (when dnssec-ok-p
+      (setf (dns-edns-dnssec-ok e) dnssec-ok))
+    e))
 
 (defstruct dns-message
   (id 0 :type u16)
@@ -72,9 +87,7 @@ advertises UDP-SIZE (the 2020 DNS flag day value by default)."
                     :rd recursion-desired
                     :cd checking-disabled
                     :questions (list (make-dns-question name type :class class))
-                    :edns (and edns (make-dns-edns :udp-size udp-size
-                                                   :dnssec-ok dnssec-ok
-                                                   :flags (if dnssec-ok #x8000 0)))))
+                    :edns (and edns (make-dns-edns :udp-size udp-size :dnssec-ok dnssec-ok))))
 
 (defun message-text (message)
   "MESSAGE in the text form dnspython's Message.to_text() prints."
@@ -82,18 +95,17 @@ advertises UDP-SIZE (the 2020 DNS flag day value by default)."
    '(#\Newline)
    (with-output-to-string (s)
      (format s "id ~d~%" (dns-message-id message))
-     (format s "opcode ~a~%" (%mnemonic-text (dns-message-opcode message) "OPCODE"))
-     (format s "rcode ~a~%" (%mnemonic-text (dns-message-rcode message) "RCODE"))
+     (format s "opcode ~a~%" (opcode-text (dns-message-opcode message)))
+     (format s "rcode ~a~%" (rcode-text (dns-message-rcode message)))
      (format s "flags~{ ~a~}~%" (%flag-names message))
      (let ((e (dns-message-edns message)))
        (when e
          (format s "edns ~d~%" (dns-edns-version e))
          ;; dnspython keeps the extended rcode bits among its EDNS flags, so
          ;; it prints an eflags line (maybe empty) whenever any bit is set
-         (when (or (dns-edns-dnssec-ok e) (/= 0 (dns-edns-flags e))
+         (when (or (/= 0 (dns-edns-flags e))
                    (> (rcode-code (dns-message-rcode message)) 15))
-           (format s "eflags ~:[~;DO~]~%"
-                   (or (dns-edns-dnssec-ok e) (logbitp 15 (dns-edns-flags e)))))
+           (format s "eflags ~:[~;DO~]~%" (dns-edns-dnssec-ok e)))
          (format s "payload ~d~%" (dns-edns-udp-size e))
          ;; dnspython's text of an option it has no class for (padding among
          ;; them); NSID, ECS, COOKIE, EDE and REPORTCHANNEL it prints its own way

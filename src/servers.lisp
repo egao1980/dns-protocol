@@ -119,6 +119,42 @@ TIMEOUT seconds → the response DNS-MESSAGE, whatever its rcode. AUTHENTICATE
 NIL (opportunistic mode only) skips the certificate and pin checks.
 Signals DNS-TIMEOUT, DNS-FORMAT-ERROR or a DNS-TRANSPORT-ERROR."))
 
+(defparameter *questionless-rcodes* '(:formerr :notimp :servfail :refused)
+  "Response codes with which a reply may leave out the question section (some
+servers drop it on FORMERR). Such a reply carries no records.")
+
+(defun response-matches-query-p (query response &key (check-id t))
+  "True when RESPONSE answers QUERY: QR set, the same id (unless CHECK-ID is
+NIL), the same questions (name without ASCII case, type, class). A reply with
+no question matches only with rcode FORMERR, NOTIMP, SERVFAIL or REFUSED and
+empty answer and authority sections."
+  (and (dns-message-qr response)
+       (or (not check-id) (= (dns-message-id query) (dns-message-id response)))
+       (let ((q (dns-message-questions query))
+             (r (dns-message-questions response)))
+         (if (null r)
+             (and (member (dns-message-rcode response) *questionless-rcodes*)
+                  (null (dns-message-answers response))
+                  (null (dns-message-authority response))
+                  t)
+             (and (= (length q) (length r))
+                  (every (lambda (a b)
+                           (and (name-equal (dns-question-name a) (dns-question-name b))
+                                (eql (rr-type-code (dns-question-type a))
+                                     (rr-type-code (dns-question-type b)))
+                                (eql (rr-class-code (dns-question-class a))
+                                     (rr-class-code (dns-question-class b)))))
+                         q r))))))
+
+(defgeneric resolver-response-matches-p (resolver query response)
+  (:documentation "True when RESPONSE (from RESOLVER-EXCHANGE) answers QUERY.
+SERVER-RESOLVER checks every response with it once; one that does not match is
+a failed exchange (a DNS-FORMAT-ERROR) and the next server is asked. The
+default is RESPONSE-MATCHES-QUERY-P; a transport that relaxes a rule
+specialises it.")
+  (:method ((resolver server-resolver) query response)
+    (response-matches-query-p query response)))
+
 (defparameter *retry-elsewhere-rcodes* '(:servfail :refused :notimp :formerr)
   "Response codes after which SERVER-RESOLVER asks the next server.")
 
@@ -139,19 +175,38 @@ next round); :AUTHENTICATION-FAILED (the privacy policy decides); :DROP-SERVER
 (defun %question-name (m) (let ((q (first (dns-message-questions m)))) (and q (dns-question-name q))))
 (defun %question-type (m) (let ((q (first (dns-message-questions m)))) (and q (dns-question-type q))))
 
-(defun %exchange-once (resolver server query timeout authenticate)
-  "One exchange → (values response nil), or (values nil condition) when it
-signalled a DNS-ERROR. The error is announced first as a DNS-EXCHANGE-FAILED
+(defun %exchange-once (resolver server query timeout authenticate attempt time-left)
+  "One exchange → (values response nil), or (values nil condition action) when
+it signalled a DNS-ERROR. The error is announced first as a DNS-EXCHANGE-FAILED
 notice (not an error, so a HANDLER-CASE on ERROR around RESOLVE does not stop
-the failover) with the TRY-NEXT-SERVER restart."
-  (handler-case (values (resolver-exchange resolver server query
-                                           :timeout timeout :authenticate authenticate)
-                        nil)
+the failover) with three restarts. ACTION: NIL (declined: the usual failover),
+:NEXT-SERVER (TRY-NEXT-SERVER) or :RETRY (RETRY-EXCHANGE). USE-VALUE returns
+its message as this server's response."
+  (handler-case (let ((response (resolver-exchange resolver server query
+                                                   :timeout timeout :authenticate authenticate)))
+                  (unless (resolver-response-matches-p resolver query response)
+                    (error 'dns-format-error
+                           :message "the response does not match the query (id, QR or question)"))
+                  (values response nil))
     (dns-error (c)
-      (restart-case (signal 'dns-exchange-failed :server server :error c)
+      (restart-case
+          (progn (signal 'dns-exchange-failed :server server :error c
+                                              :attempt attempt :time-left time-left)
+            (values nil c nil))
         (try-next-server ()
-          :report "Give up on this server and ask the next one."))
-      (values nil c))))
+          :report "Give up on this server for this query and ask the next one."
+          (values nil c :next-server))
+        (retry-exchange ()
+          :report "Ask this server again (within the resolver's lifetime)."
+          (values nil c :retry))
+        (use-value (response)
+          :report "Take a DNS-MESSAGE given instead as this server's response."
+          :interactive (lambda ()
+                         (format *query-io* "Response (evaluated): ")
+                         (force-output *query-io*)
+                         (list (eval (read *query-io*))))
+          (check-type response dns-message)
+          (values response nil))))))
 
 (defun %ordered-servers (resolver)
   (let ((servers (resolver-servers resolver)))
@@ -181,33 +236,38 @@ when no server answered: the condition to signal and each (server . condition)."
             (when (<= (left) 0)
               (return))
             (loop with authenticate = t
-                  for (response failure)
+                  for (response failure action)
                     = (multiple-value-list
-                       (%exchange-once resolver server query (min timeout (left)) authenticate))
+                       (%exchange-once resolver server query (min timeout (left)) authenticate
+                                       (1+ attempt) (max 0 (left))))
                   do (when failure (push (cons server failure) errors))
-                     (ecase (%exchange-step response failure)
-                       (:return (return-from %ask-servers (values response nil)))
-                       (:retry-elsewhere
-                        (push server done)
-                        (setf error-response response)
-                        (push (cons server (make-condition 'dns-response-error
-                                                           :rcode (dns-message-rcode response)
-                                                           :response response))
-                              errors)
-                        (return))
-                       (:retry-later (return))
-                       (:drop-server (push server done) (return))
-                       (:authentication-failed
-                        (let ((decision (%privacy-decision resolver "unauthenticated"
-                                                           :server server :time-left (left))))
-                          (cond ((and authenticate (%permitted-p decision))
-                                 (warn 'dns-privacy-downgrade :kind :unauthenticated
-                                                              :server server :cause failure
-                                                              :decision decision)
-                                 (setf authenticate nil))
-                                (t (push decision refusals)
-                                   (push server done)
-                                   (return))))))))))
+                     (case action
+                       (:next-server (push server done) (return))
+                       (:retry (when (<= (left) 0) (return)))
+                       (t
+                        (ecase (%exchange-step response failure)
+                          (:return (return-from %ask-servers (values response nil)))
+                          (:retry-elsewhere
+                           (push server done)
+                           (setf error-response response)
+                           (push (cons server (make-condition 'dns-response-error
+                                                              :rcode (dns-message-rcode response)
+                                                              :response response))
+                                 errors)
+                           (return))
+                          (:retry-later (return))
+                          (:drop-server (push server done) (return))
+                          (:authentication-failed
+                           (let ((decision (%privacy-decision resolver "unauthenticated"
+                                                              :server server :time-left (left))))
+                             (cond ((and authenticate (%permitted-p decision))
+                                    (warn 'dns-privacy-downgrade :kind :unauthenticated
+                                                                 :server server :cause failure
+                                                                 :decision decision)
+                                    (setf authenticate nil))
+                                   (t (push decision refusals)
+                                      (push server done)
+                                      (return))))))))))))
       (cond (error-response (values error-response nil))
             ((and errors (every (lambda (e) (typep (cdr e) 'dns-timeout)) errors))
              (values nil (make-condition 'dns-timeout

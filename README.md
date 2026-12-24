@@ -165,9 +165,22 @@ server, one try). The class does the rest, the same for every transport:
 
 Each failed exchange is announced with `dns-exchange-failed`, a plain
 condition (`signal`, so a `handler-case` on `error` around `resolve` does not
-stop the failover). It carries the server and the error; restart
-`try-next-server`, and `resolve`'s `use-value` and `retry` are there too.
-When every server failed: `dns-no-nameservers` with each `(server . error)`.
+stop the failover). It carries the server, the error, the round
+(`dns-exchange-failed-attempt`) and the seconds left
+(`dns-exchange-failed-time-left`) *(0.9.0)*. Restarts around that exchange:
+
+- `try-next-server`: this server is not asked again for this query.
+- `retry-exchange`: the same server again, within the lifetime.
+- `use-value`: a `dns-message` taken as this server's response.
+
+Declining is the usual failover. `resolve`'s `use-value` and `retry` are
+further out. When every server failed: `dns-no-nameservers` with each
+`(server . error)`.
+
+Every response is checked once against its query *(0.9.0)*: QR set, same id,
+same question (`response-matches-query-p`). One that does not match is a
+failed exchange (`dns-format-error`) and the next server is asked. A
+transport that relaxes a rule specializes `resolver-response-matches-p`.
 
 ```lisp
 (handler-bind ((dns-protocol:dns-exchange-failed
@@ -195,14 +208,17 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
   (dns-protocol:resolve "example.com" :a :resolver r))  ; from the cache, TTLs counted down
 ```
 
-- Key: the only question's name (without case, RFC 4343), type and class.
-  Other question counts and opcodes pass through.
+- Key: the only question's name (without case, RFC 4343), type and class,
+  and the query's DO and CD bits *(0.9.0)*. Other question counts and opcodes
+  pass through.
 - Positive answers live for their smallest answer TTL (`:max-ttl`, default
   86400); NXDOMAIN and NODATA for min(SOA TTL, SOA MINIMUM) (RFC 2308,
   `:max-negative-ttl`, default 10800). TTL 0, TC, other rcodes and conditions
   are not kept.
 - A hit is a fresh message with the query's id; caller changes never reach
-  the cache. LRU bound `:max-entries` (default 4096).
+  the cache. LRU bound `:max-entries` (default 4096), O(1) per lookup and
+  store. A stored answer that does not decode counts as a miss. A hit warns
+  again with each `dns-privacy-downgrade` its answer came with *(0.9.0)*.
 - `dns-cache-size`, `dns-cache-hits`, `dns-cache-misses`;
   `dns-cache-flush` (all, by `:name`, or `:name` + `:type` [+ `:class`]).
 - Thread safe through a `concurrency-protocol` lock. `:clock` (seconds,
@@ -228,6 +244,16 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
 - IDNA: convert internationalized names to A-labels first (`cl-stack-idna`).
 
 ## Changes
+
+- 0.9.0 (breaking): condition messages build under `*print-readably*` t
+  (#34); cache key has DO and CD, O(1) LRU, bad hits count as misses, hits
+  re-warn privacy downgrades (#30); the DO bit lives in `dns-edns-flags`
+  only, `dns-edns-dnssec-ok` is a function with a `setf` (#22); exchange
+  restarts `try-next-server`, `retry-exchange`, `use-value` (#21);
+  `response-matches-query-p` and `resolver-response-matches-p`: every
+  response checked once in `server-resolver` (#19); one code-table contract
+  for types, classes, opcodes and rcodes, new `rcode-text`, `opcode-text`
+  (#16).
 
 - 0.8.1: SVCB / HTTPS `make-record` without `:params` gives no params (was
   an unbound slot); `define-record-type` specs take `:initform` (#32).

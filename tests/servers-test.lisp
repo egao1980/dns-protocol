@@ -20,6 +20,20 @@
   (push (list server authenticate (encode-message query)) (scripted-log r))
   (ecase server
     (:ok (%answer query))
+    (:wrong-id (let ((m (%answer query)))
+                 (setf (dns-message-id m) (logxor 1 (dns-message-id query)))
+                 m))
+    (:no-qr (let ((m (%answer query))) (setf (dns-message-qr m) nil) m))
+    (:wrong-question (let ((m (%answer query)))
+                       (setf (dns-message-questions m)
+                             (list (make-dns-question "evil.example" :a)))
+                       m))
+    (:no-question (let ((m (%answer query)))
+                    (setf (dns-message-questions m) '())
+                    m))
+    (:no-question-refused (let ((m (%answer query :rcode :refused)))
+                            (setf (dns-message-questions m) '())
+                            m))
     (:servfail (%answer query :rcode :servfail))
     (:timeout (error 'dns-timeout :seconds 1))
     (:dead (error 'dns-transport-error :server server :message "connection refused"))
@@ -82,12 +96,79 @@
                        (ok (find-restart 'try-next-server c)))))
       (ok (resolve "a.example" :a :resolver r)))
     (ok (equal '(401) seen)))
-  (testing "USE-VALUE from a server error"
+  (testing "USE-VALUE from a server error: a message taken as its response (#21)"
     (let ((r (scripted '(:unauthorized :ok))))
-      (ok (equal '(:x)
-                 (handler-bind ((dns-exchange-failed (lambda (c) (use-value '(:x) c))))
-                   (resolve "a.example" :a :resolver r))))
+      (ok (equal '("198.51.100.7")
+                 (mapcar (lambda (rec) (ip-protocol:ip-string (record-address rec)))
+                         (handler-bind ((dns-exchange-failed
+                                          (lambda (c)
+                                            (use-value (make-dns-message
+                                                        :qr t :rd t :ra t
+                                                        :answers (list (make-record :a "a.example" :ttl 60
+                                                                                    :address "198.51.100.7")))
+                                                       c))))
+                           (resolve "a.example" :a :resolver r)))))
       (ok (equal '(:unauthorized) (asked r))))))
+
+(deftest exchange-restarts
+  (testing "declining: a timed-out server is asked again next round"
+    (let ((r (scripted '(:timeout :servfail)))
+          (rounds '()))
+      (handler-bind ((dns-exchange-failed
+                       (lambda (c)
+                         (push (dns-exchange-failed-attempt c) rounds)
+                         (ok (realp (dns-exchange-failed-time-left c))))))
+        (ok (signals (resolve "a.example" :a :resolver r) 'dns-server-failure)))
+      (ok (equal '(:timeout :servfail :timeout) (asked r)))
+      (ok (equal '(1 2) (reverse rounds)))))
+  (testing "TRY-NEXT-SERVER: not asked again for this query"
+    (let ((r (scripted '(:timeout :servfail))))
+      (handler-bind ((dns-exchange-failed (lambda (c) (invoke-restart (find-restart 'try-next-server c)))))
+        (ok (signals (resolve "a.example" :a :resolver r) 'dns-server-failure)))
+      (ok (equal '(:timeout :servfail) (asked r)))))
+  (testing "RETRY-EXCHANGE: the same server again, now"
+    (let ((r (scripted '(:timeout :ok)))
+          (n 0))
+      (handler-bind ((dns-exchange-failed
+                       (lambda (c) (when (< (incf n) 3)
+                                     (invoke-restart (find-restart 'retry-exchange c))))))
+        (ok (resolve "a.example" :a :resolver r)))
+      (ok (equal '(:timeout :timeout :timeout :ok) (asked r)))))
+  (testing "RETRY-EXCHANGE stops at the lifetime"
+    (let ((r (scripted '(:timeout) :lifetime 1/100)))
+      (handler-bind ((dns-exchange-failed
+                       (lambda (c) (sleep 1/200) (invoke-restart (find-restart 'retry-exchange c)))))
+        (ok (signals (resolve "a.example" :a :resolver r) 'dns-timeout)))
+      (ok (<= 1 (length (asked r)) 4))))
+  (testing "USE-VALUE wants a DNS-MESSAGE"
+    (let ((r (scripted '(:dead :ok))))
+      (ok (signals (handler-bind ((dns-exchange-failed (lambda (c) (use-value '(:x) c))))
+                     (resolve "a.example" :a :resolver r))
+                   'type-error)))))
+
+(deftest responses-checked-against-the-query
+  (testing "#19: a response for another query is a failed exchange"
+    (dolist (bad '(:wrong-id :no-qr :wrong-question :no-question))
+      (let ((r (scripted (list bad :ok)))
+            (seen '()))
+        (handler-bind ((dns-exchange-failed
+                         (lambda (c) (push (type-of (dns-exchange-failed-error c)) seen))))
+          (ok (resolve "a.example" :a :resolver r) (string bad)))
+        (ok (equal (list bad :ok) (asked r)))
+        (ok (equal '(dns-format-error) seen)))))
+  (testing "names compare without ASCII case"
+    (ok (response-matches-query-p
+         (make-dns-message :id 3 :questions (list (make-dns-question "A.Example" :a)))
+         (make-dns-message :id 3 :qr t :questions (list (make-dns-question "a.example" :a))))))
+  (testing "no question: only an error rcode with empty sections"
+    (let ((r (scripted '(:no-question-refused :ok))))
+      (ok (resolve "a.example" :a :resolver r))
+      (ok (equal '(:no-question-refused :ok) (asked r)))))
+  (testing "CHECK-ID NIL"
+    (ok (response-matches-query-p
+         (make-dns-message :id 3 :questions (list (make-dns-question "a.example" :a)))
+         (make-dns-message :id 0 :qr t :questions (list (make-dns-question "a.example" :a)))
+         :check-id nil))))
 
 (deftest server-search-list
   (let ((r (scripted '(:ok) :search '("corp.example" "lan.example") :ndots 1)))

@@ -1,5 +1,5 @@
 (defsystem "dns-protocol"
-  :version "0.8.1"
+  :version "0.9.0"
   :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA, SVCB, HTTPS), strict wire codec, resolver protocol, conditions"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -47,11 +47,13 @@
                (:static-file "gold.sexp")
                (:static-file "svcb-gold.sexp")
                (:file "names-test")
+               (:file "codes-test")
                (:file "codec-test")
                (:file "gold-test")
                (:file "malformed-test")
                (:file "svcb-test")
                (:file "svcb-defaults-test")
+               (:file "print-readably-test")
                (:file "resolve-test")
                (:file "servers-test")
                (:file "cache-test")

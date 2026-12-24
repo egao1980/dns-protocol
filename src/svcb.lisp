@@ -189,8 +189,7 @@ it names no key."
                                          (ip-protocol:ip-error (c)
                                            (error 'dns-syntax-error
                                                   :cause c
-                                                  :message (format nil "~(~a~) ~s is not an IP address"
-                                                                   keyword a))))
+                                                  :message (%text "~(~a~) ~s is not an IP address" keyword a))))
                                        a))
                                  v)
                          v))
@@ -368,7 +367,7 @@ What cannot be placed is left as given, for the encoder to refuse."
 DNS-SYNTAX-ERROR."
   (let* ((name (or (%svc-key-name key)
                    (error 'dns-syntax-error
-                          :message (format nil "~s does not name a SvcParam key" key))))
+                          :message (%text "~s does not name a SvcParam key" key))))
          (cell (assoc name (svcb-params record))))
     (if cell (values (cdr cell) t) (values nil nil))))
 
