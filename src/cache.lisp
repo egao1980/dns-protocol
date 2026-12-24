@@ -3,13 +3,36 @@
 ;;;; The answer cache (#9). An :AROUND method on RESOLVER-QUERY for every
 ;;;; DNS-RESOLVER with a cache. Entries hold the response's wire form, so a
 ;;;; hit decodes a fresh message: nothing is shared with any caller.
-;;;; LRU by use tick; RFC 2308 negative caching.
+;;;; LRU through a use ring (O(1) per lookup and store); RFC 2308 negative
+;;;; caching.
 
-(defstruct (%entry (:constructor %make-entry (octets lifetime stored tick)) (:copier nil))
+(defstruct (%entry (:constructor %make-entry (key octets lifetime stored warnings))
+                   (:copier nil))
+  (key nil :read-only t)
   (octets #() :type (simple-array (unsigned-byte 8) (*)) :read-only t)
   (lifetime 1 :type (integer 1) :read-only t)
   (stored 0 :type real :read-only t)
-  (tick 0 :type integer))
+  (warnings '() :type list :read-only t)
+  ;; the use list: a ring through the cache's sentinel, most recent first
+  (prev nil)
+  (next nil))
+
+(defun %ring ()
+  "An empty use list: a sentinel entry linked to itself."
+  (let ((s (%make-entry nil (make-array 0 :element-type '(unsigned-byte 8)) 1 0 '())))
+    (setf (%entry-prev s) s (%entry-next s) s)
+    s))
+
+(defun %unlink (e)
+  (setf (%entry-next (%entry-prev e)) (%entry-next e)
+        (%entry-prev (%entry-next e)) (%entry-prev e)
+        (%entry-prev e) nil (%entry-next e) nil))
+
+(defun %push-front (ring e)
+  (setf (%entry-prev e) ring
+        (%entry-next e) (%entry-next ring)
+        (%entry-prev (%entry-next ring)) e
+        (%entry-next ring) e))
 
 (defun %monotonic-seconds ()
   (/ (get-internal-real-time) internal-time-units-per-second))
@@ -22,11 +45,11 @@
    (clock :initarg :clock :initform nil)
    (lock :initform (concurrency-protocol:make-lock :name "dns-cache"))
    (table :initform (make-hash-table :test 'equal))
-   (tick :initform 0)
+   (ring :initform (%ring))
    (hits :initform 0)
    (misses :initform 0))
-  (:documentation "Answers kept by key (name, type, class) for their TTL. LRU
-bound; safe to share between resolvers and threads."))
+  (:documentation "Answers kept by key (name, type, class, DO, CD) for their TTL.
+LRU bound; safe to share between resolvers and threads."))
 
 (defmethod initialize-instance :after ((c dns-cache) &key)
   (with-slots (max-entries max-ttl max-negative-ttl clock) c
@@ -72,17 +95,23 @@ Bad arguments signal TYPE-ERROR."
   (map 'string (lambda (ch) (if (char<= #\A ch #\Z) (char-downcase ch) ch))
        (normalize-name name)))
 
-(defun %key (name type class)
-  (list (%fold-name name) (rr-type-code type) (rr-class-code class)))
+(defun %key (name type class &optional dnssec-ok checking-disabled)
+  (list (%fold-name name) (rr-type-code type) (rr-class-code class)
+        (and dnssec-ok t) (and checking-disabled t)))
 
 (defun %cache-key (message)
-  "Key of MESSAGE's only question, or NIL: pass through, uncounted."
-  (let ((questions (dns-message-questions message)))
+  "Key of MESSAGE's only question with its DO and CD bits, or NIL: pass through,
+uncounted."
+  (let ((questions (dns-message-questions message))
+        (edns (dns-message-edns message)))
     (when (and (eq (dns-message-opcode message) :query)
                questions (null (rest questions)))
       (let ((q (first questions)))
         (handler-case (%key (dns-question-name q) (dns-question-type q)
-                            (dns-question-class q))
+                            (dns-question-class q)
+                            (and edns (or (dns-edns-dnssec-ok edns)
+                                          (logbitp 15 (dns-edns-flags edns))))
+                            (dns-message-cd message))
           (dns-syntax-error () nil))))))     ; the backend reports it its own way
 
 (defun %ttl (record)                          ; RFC 2181 §8: top bit set = 0
@@ -106,24 +135,38 @@ positive, negative (RFC 2308 §5) or none."
                               (dns-cache-max-negative-ttl cache)))))))))
 
 (defun %cache-lookup (cache key)
-  "Count one hit or miss for KEY. → (values octets lifetime age) on a hit, else NIL."
+  "Count one hit or miss for KEY. → (values octets lifetime age warnings) on a
+hit, else NIL."
   (let ((now (%now cache)))
     (%with-cache-lock (cache)
-      (with-slots (table tick hits misses) cache
+      (with-slots (table ring hits misses) cache
         (let ((entry (gethash key table)))
           (if entry
               (let ((age (max 0 (- now (%entry-stored entry)))))
                 (cond ((< age (%entry-lifetime entry))
                        (incf hits)
-                       (setf (%entry-tick entry) (incf tick))
-                       (values (%entry-octets entry) (%entry-lifetime entry) age))
-                      (t (remhash key table)
+                       (%unlink entry)
+                       (%push-front ring entry)
+                       (values (%entry-octets entry) (%entry-lifetime entry) age
+                               (%entry-warnings entry)))
+                      (t (%remove cache entry)
                          (incf misses)
                          nil)))
               (progn (incf misses) nil)))))))
 
-(defun %forget (cache key)
-  (%with-cache-lock (cache) (remhash key (slot-value cache 'table))))
+(defun %remove (cache entry)
+  "Under the lock: drop ENTRY from CACHE."
+  (remhash (%entry-key entry) (slot-value cache 'table))
+  (%unlink entry))
+
+(defun %bad-hit (cache key)
+  "KEY's stored answer did not decode: drop it and count the lookup as a miss."
+  (%with-cache-lock (cache)
+    (with-slots (table hits misses) cache
+      (let ((entry (gethash key table)))
+        (when entry (%remove cache entry)))
+      (decf hits)
+      (incf misses))))
 
 (defun %hit-reply (octets lifetime age query)
   "A fresh reply to QUERY from stored OCTETS, TTLs reduced by AGE."
@@ -153,51 +196,51 @@ NIL when the codec refuses it."
     (handler-case (coerce (encode-message copy) '(simple-array (unsigned-byte 8) (*)))
       (dns-syntax-error () nil))))
 
-(defun %make-room (cache now)
-  "Under the lock, table full: drop expired entries, then the least recent."
-  (with-slots (table max-entries) cache
-    (let ((oldest nil))
-      (maphash (lambda (k e)
-                 (cond ((>= (- now (%entry-stored e)) (%entry-lifetime e))
-                        (remhash k table))
-                       ((or (null oldest) (< (%entry-tick e) (%entry-tick (cdr oldest))))
-                        (setf oldest (cons k e)))))
-               table)
-      (when (and oldest (>= (hash-table-count table) max-entries))
-        (remhash (car oldest) table)))))
+(defun %make-room (cache)
+  "Under the lock, table full: drop the least recently used entry."
+  (let ((last (%entry-prev (slot-value cache 'ring))))
+    (unless (eq last (slot-value cache 'ring))
+      (%remove cache last))))
 
-(defun %cache-store (cache key response)
+(defun %cache-store (cache key response &optional warnings)
   (let ((lifetime (%cache-lifetime cache response)))
     (when lifetime
       (let ((octets (%storable-octets response))
             (now (%now cache)))
         (when octets
           (%with-cache-lock (cache)
-            (with-slots (table tick max-entries) cache
-              (when (and (null (gethash key table))
-                         (>= (hash-table-count table) max-entries))
-                (%make-room cache now))
-              (setf (gethash key table)
-                    (%make-entry octets lifetime now (incf tick))))))))))
+            (with-slots (table ring max-entries) cache
+              (let ((old (gethash key table)))
+                (if old
+                    (%remove cache old)
+                    (when (>= (hash-table-count table) max-entries)
+                      (%make-room cache))))
+              (let ((entry (%make-entry key octets lifetime now warnings)))
+                (setf (gethash key table) entry)
+                (%push-front ring entry)))))))))
 
 (defun dns-cache-flush (cache &key name type (class :in))
   "Remove entries from CACHE. No NAME: everything; NAME: every type and class
-of NAME; NAME and TYPE: that key (CLASS, default :IN). → number removed."
-  (let ((key (and name type (%key name type class)))
+of NAME; NAME and TYPE: that name, type and CLASS (default :IN), whatever the
+DO and CD bits. → number removed."
+  (let ((key (and name type (subseq (%key name type class) 0 3)))
         (folded (and name (%fold-name name))))
     (%with-cache-lock (cache)
-      (let ((table (slot-value cache 'table)))
-        (cond (key (if (remhash key table) 1 0))
-              (folded
-               (let ((n 0))
-                 (maphash (lambda (k e)
-                            (declare (ignore e))
-                            (when (string= (first k) folded)
-                              (remhash k table)
-                              (incf n)))
-                          table)
-                 n))
-              (t (prog1 (hash-table-count table) (clrhash table))))))))
+      (let ((table (slot-value cache 'table))
+            (doomed '()))
+        (if (null name)
+            (prog1 (hash-table-count table)
+              (clrhash table)
+              (setf (slot-value cache 'ring) (%ring)))
+            (progn
+              (maphash (lambda (k e)
+                         (when (if key
+                                   (equal (subseq k 0 3) key)
+                                   (string= (first k) folded))
+                           (push e doomed)))
+                       table)
+              (dolist (e doomed) (%remove cache e))
+              (length doomed)))))))
 
 (defun %coerce-cache (value)
   (typecase value
@@ -220,10 +263,16 @@ of NAME; NAME and TYPE: that key (CLASS, default :IN). → number removed."
          (key (and cache (%cache-key message))))
     (if (null key)
         (call-next-method)
-        (multiple-value-bind (octets lifetime age) (%cache-lookup cache key)
-          (or (and octets
-                   (handler-case (%hit-reply octets lifetime age message)
-                     (dns-format-error () (%forget cache key) nil)))
-              (let ((response (call-next-method)))   ; no lock, no handler here
-                (%cache-store cache key response)
-                response))))))
+        (multiple-value-bind (octets lifetime age warnings) (%cache-lookup cache key)
+          (let ((reply (and octets
+                            (handler-case (%hit-reply octets lifetime age message)
+                              (dns-format-error () (%bad-hit cache key) nil)))))
+            (if reply
+                (progn (dolist (w warnings) (warn w))
+                  reply)
+                (let* ((seen '())
+                       (response (handler-bind ((dns-privacy-downgrade
+                                                  (lambda (w) (push w seen))))
+                                   (call-next-method))))   ; no lock held here
+                  (%cache-store cache key response (reverse seen))
+                  response)))))))
