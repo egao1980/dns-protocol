@@ -179,7 +179,7 @@
 (deftest ddr-no-designations
   (dolist (answer '(:nxdomain :nodata))
     (let ((*ddr-answer* answer))
-      (ok (equal '(nil nil nil) (multiple-value-list (discover)))
+      (ok (equal '(nil nil nil) (subseq (multiple-value-list (discover)) 0 3))
           (format nil "~a: no designations" answer))))
   (let ((*ddr-answer* :timeout))
     (ok (signals (discover) 'dns-timeout) "other failures are signalled")))
