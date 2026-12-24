@@ -38,9 +38,9 @@ A candidate that exists with no records of the type (NODATA) does not end the
 search: the next one is asked, as glibc does; `dns-no-answer` names the first
 NODATA candidate when none had records.
 
-Query ids come from `secrets-protocol:random-bytes` (a CSPRNG). Load a secrets
-backend (`crypto-backend-ironclad`; the DoH and DoT backends load it) before
-`make-query` without `:id`, or it signals `secrets-protocol:secrets-error`.
+Query ids come from `secrets-protocol:random-bytes` (a CSPRNG): the bound
+`*secrets-backend*`, or the OS when it is `nil`. A backend that cannot supply
+the bytes signals `secrets-protocol:secrets-error`; there is no weaker fallback.
 
 ## Conditions
 
@@ -143,6 +143,8 @@ When every server failed: `dns-no-nameservers` with each `(server . error)`.
 - IDNA: convert internationalized names to A-labels first (`cl-stack-idna`).
 
 ## Changes
+
+- 0.4.1: needs `secrets-protocol` 0.4.0 (a `nil` backend means the OS CSPRNG).
 
 - 0.4.0: the search list goes on after NODATA; `random-message-id` draws from
   secrets-protocol's CSPRNG (new dependency `secrets-protocol` 0.2.0) instead

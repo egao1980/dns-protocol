@@ -3,7 +3,7 @@
   :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA), strict wire codec, resolver protocol, conditions"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("ip-protocol" (:version "secrets-protocol" "0.2.0"))
+  :depends-on ("ip-protocol" (:version "secrets-protocol" "0.4.0"))
   :serial t
   :pathname "src"
   :components ((:file "package")

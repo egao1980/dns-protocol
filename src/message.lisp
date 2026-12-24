@@ -32,10 +32,10 @@
   (edns nil :type (or null dns-edns)))
 
 (defun random-message-id ()
-  "A random 16-bit query id from secrets-protocol's CSPRNG (RANDOM-BYTES on
-SECRETS-PROTOCOL:*SECRETS-BACKEND*, which a secrets backend such as
-crypto-backend-ironclad sets). Without a backend it signals
-SECRETS-PROTOCOL:SECRETS-ERROR; there is no weaker fallback."
+  "A random 16-bit query id from secrets-protocol's CSPRNG: RANDOM-BYTES on
+SECRETS-PROTOCOL:*SECRETS-BACKEND*, or the OS CSPRNG when that is NIL.
+A backend that cannot supply the bytes signals SECRETS-PROTOCOL:SECRETS-ERROR;
+there is no weaker fallback."
   (let ((octets (secrets-protocol:random-bytes 2)))
     (logior (ash (aref octets 0) 8) (aref octets 1))))
 

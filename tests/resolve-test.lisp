@@ -108,6 +108,12 @@
     (when (>= n 2) (setf (aref octets 0) #x12 (aref octets 1) #x34))
     octets))
 
+(defclass failing-secrets () ())
+
+(defmethod secrets-protocol:backend-random-bytes ((b failing-secrets) n)
+  (declare (ignore n))
+  (error 'secrets-protocol:secrets-error :message "no randomness"))
+
 (deftest message-ids-come-from-secrets-protocol
   ;; #10 (b): ids from the secrets backend's CSPRNG, not CL:RANDOM.
   (let* ((backend (make-instance 'counting-secrets))
@@ -117,9 +123,12 @@
     (ok (= 2 (counting-calls backend)))
     (ok (= 7 (dns-message-id (make-query "example.com" :a :id 7))))
     (ok (= 2 (counting-calls backend)) "an explicit id draws nothing"))
-  (let ((secrets-protocol:*secrets-backend* nil))
+  (let ((secrets-protocol:*secrets-backend* (make-instance 'failing-secrets)))
     (ok (signals (random-message-id) 'secrets-protocol:secrets-error)
-        "no secrets backend: an error, never a weak fallback"))
+        "the backend fails: an error, never a weak fallback"))
+  ;; #12: secrets-protocol 0.4.0 takes a NIL binding as the OS CSPRNG.
+  (let ((secrets-protocol:*secrets-backend* nil))
+    (ok (typep (random-message-id) '(unsigned-byte 16))))
   (ok (typep (random-message-id) '(unsigned-byte 16))))
 
 (deftest resolve-restarts
