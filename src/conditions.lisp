@@ -162,6 +162,24 @@ its rule and proof say why the downgrade was allowed."))
   (:documentation "Opportunistic privacy (RFC 8310 §5) went on with less than
 it was asked for. Signalled with WARN; MUFFLE-WARNING silences it."))
 
+(define-condition dns-stale-answer (warning)
+  ((name :initarg :name :reader dns-stale-answer-name
+         :documentation "The question's name, as in the query.")
+   (rr-type :initarg :rr-type :reader dns-stale-answer-rr-type
+            :documentation "The question's type keyword.")
+   (age :initarg :age :reader dns-stale-answer-age
+        :documentation "Seconds since the answer was stored, an integer.")
+   (cause :initarg :cause :reader dns-stale-answer-cause
+          :documentation "The failure: the condition signalled, or a
+DNS-SERVER-FAILURE carrying the SERVFAIL response."))
+  (:report (lambda (c s)
+             (write-string (%text "Stale DNS answer for ~a ~a, ~d s old, after: ~a"
+                                  (dns-stale-answer-name c) (dns-stale-answer-rr-type c)
+                                  (dns-stale-answer-age c) (dns-stale-answer-cause c))
+                           s)))
+  (:documentation "The cache answered from an expired entry (RFC 8767) after the
+resolver failed. Signalled with WARN; MUFFLE-WARNING silences it."))
+
 (define-condition dns-exchange-failed (condition)
   ((server :initarg :server :reader dns-exchange-failed-server)
    (error :initarg :error :reader dns-exchange-failed-error

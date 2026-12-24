@@ -223,6 +223,15 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
   `dns-cache-flush` (all, by `:name`, or `:name` + `:type` [+ `:class`]).
 - Thread safe through a `concurrency-protocol` lock. `:clock` (seconds,
   a real) for tests.
+- Serve-stale (RFC 8767) *(0.10.0)*, off by default. `:stale-window`
+  (seconds, default 0 = off) keeps an expired entry that long; it is served
+  only after the resolver was asked and failed with `dns-timeout`,
+  `dns-no-nameservers`, `dns-transport-error` or a SERVFAIL response. Every
+  record then gets TTL `:stale-ttl` (default 30). The caller sees a
+  `dns-stale-answer` warning (`-name`, `-rr-type`, `-age`, `-cause`) before
+  the answer, plus the entry's privacy downgrades. A stale lookup counts as a
+  miss; `dns-cache-stale-hits` counts stale answers served. Serving does not
+  refresh the entry; a fresh cacheable answer replaces it.
 
 ## Tests
 
@@ -242,9 +251,13 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
 - DNSSEC validation; record types beyond the list above decode as `generic-record`.
 - Presentation-format parsing of records (SVCB `from_text` included).
 - IDNA: convert internationalized names to A-labels first (`cl-stack-idna`).
+- Serve-stale extras: RFC 8767's client-response timer (stale before the
+  resolver gives up), the failure-recheck timer, EDE code 3 in the reply.
 
 ## Changes
 
+- 0.10.0: serve-stale for the answer cache, RFC 8767 (`:stale-window`,
+  `:stale-ttl`, `dns-cache-stale-hits`, `dns-stale-answer`) (#27).
 - 0.9.0 (breaking): condition messages build under `*print-readably*` t
   (#34); cache key has DO and CD, O(1) LRU, bad hits count as misses, hits
   re-warn privacy downgrades (#30); the DO bit lives in `dns-edns-flags`

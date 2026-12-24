@@ -42,20 +42,25 @@
    (max-ttl :initarg :max-ttl :initform 86400 :reader dns-cache-max-ttl)
    (max-negative-ttl :initarg :max-negative-ttl :initform 10800
                      :reader dns-cache-max-negative-ttl)
+   (stale-window :initarg :stale-window :initform 0 :reader dns-cache-stale-window)
+   (stale-ttl :initarg :stale-ttl :initform 30 :reader dns-cache-stale-ttl)
    (clock :initarg :clock :initform nil)
    (lock :initform (concurrency-protocol:make-lock :name "dns-cache"))
    (table :initform (make-hash-table :test 'equal))
    (ring :initform (%ring))
    (hits :initform 0)
-   (misses :initform 0))
+   (misses :initform 0)
+   (stale-hits :initform 0))
   (:documentation "Answers kept by key (name, type, class, DO, CD) for their TTL.
 LRU bound; safe to share between resolvers and threads."))
 
 (defmethod initialize-instance :after ((c dns-cache) &key)
-  (with-slots (max-entries max-ttl max-negative-ttl clock) c
+  (with-slots (max-entries max-ttl max-negative-ttl stale-window stale-ttl clock) c
     (check-type max-entries (integer 1))
     (check-type max-ttl (integer 0))
     (check-type max-negative-ttl (integer 0))
+    (check-type stale-window (integer 0))
+    (check-type stale-ttl (integer 1))
     (check-type clock (or null function symbol))
     (unless clock (setf clock #'%monotonic-seconds))))
 
@@ -63,13 +68,17 @@ LRU bound; safe to share between resolvers and threads."))
   (print-unreadable-object (c stream :type t :identity t)
     (format stream "~d/~d" (dns-cache-size c) (dns-cache-max-entries c))))
 
-(defun make-dns-cache (&key (max-entries 4096) (max-ttl 86400) (max-negative-ttl 10800) clock)
+(defun make-dns-cache (&key (max-entries 4096) (max-ttl 86400) (max-negative-ttl 10800)
+                         (stale-window 0) (stale-ttl 30) clock)
   "A DNS-CACHE for at most MAX-ENTRIES answers. Positive lifetimes are capped
 at MAX-TTL seconds, negative ones (NXDOMAIN, NODATA) at MAX-NEGATIVE-TTL.
-CLOCK: a function of no arguments → seconds (a real); default monotonic.
-Bad arguments signal TYPE-ERROR."
+STALE-WINDOW: seconds an expired entry may still be served after a failure
+(RFC 8767); 0 turns serve-stale off. STALE-TTL: the TTL of every record in a
+stale answer. CLOCK: a function of no arguments → seconds (a real); default
+monotonic. Bad arguments signal TYPE-ERROR."
   (make-instance 'dns-cache :max-entries max-entries :max-ttl max-ttl
-                            :max-negative-ttl max-negative-ttl :clock clock))
+                            :max-negative-ttl max-negative-ttl
+                            :stale-window stale-window :stale-ttl stale-ttl :clock clock))
 
 (defmacro %with-cache-lock ((cache) &body body)
   ;; Only table, tick and counter code inside: the lock is not recursive.
@@ -86,6 +95,10 @@ Bad arguments signal TYPE-ERROR."
 (defun dns-cache-misses (cache)
   "Queries CACHE could not answer (absent or expired)."
   (%with-cache-lock (cache) (slot-value cache 'misses)))
+
+(defun dns-cache-stale-hits (cache)
+  "Stale answers CACHE served after a failure."
+  (%with-cache-lock (cache) (slot-value cache 'stale-hits)))
 
 (defun %now (cache)
   (funcall (slot-value cache 'clock)))
@@ -134,43 +147,58 @@ positive, negative (RFC 2308 §5) or none."
                               (dns-cache-max-negative-ttl cache)))))))))
 
 (defun %cache-lookup (cache key)
-  "Count one hit or miss for KEY. → (values octets lifetime age warnings) on a
-hit, else NIL."
+  "Count one hit or miss for KEY. → (values entry age state): STATE :FRESH (a
+hit), :STALE (a miss; kept for serve-stale), or NIL (a miss, no entry)."
   (let ((now (%now cache)))
     (%with-cache-lock (cache)
-      (with-slots (table ring hits misses) cache
-        (let ((entry (gethash key table)))
-          (if entry
-              (let ((age (max 0 (- now (%entry-stored entry)))))
-                (cond ((< age (%entry-lifetime entry))
-                       (incf hits)
-                       (%unlink entry)
-                       (%push-front ring entry)
-                       (values (%entry-octets entry) (%entry-lifetime entry) age
-                               (%entry-warnings entry)))
-                      (t (%remove cache entry)
-                         (incf misses)
-                         nil)))
-              (progn (incf misses) nil)))))))
+      (with-slots (table ring hits misses stale-window) cache
+        (let* ((entry (gethash key table))
+               (age (and entry (max 0 (- now (%entry-stored entry))))))
+          (cond ((null entry) (incf misses) nil)
+                ((< age (%entry-lifetime entry))
+                 (incf hits)
+                 (%unlink entry)
+                 (%push-front ring entry)
+                 (values entry age :fresh))
+                ((< age (+ (%entry-lifetime entry) stale-window)) ; never with window 0
+                 (incf misses)
+                 (values entry age :stale))       ; kept, ring untouched
+                (t (%remove cache entry)
+                   (incf misses)
+                   nil)))))))
 
 (defun %remove (cache entry)
   "Under the lock: drop ENTRY from CACHE."
   (remhash (%entry-key entry) (slot-value cache 'table))
   (%unlink entry))
 
-(defun %bad-hit (cache key)
-  "KEY's stored answer did not decode: drop it and count the lookup as a miss."
+(defun %current-p (cache entry)
+  "Under the lock: ENTRY is still CACHE's entry for its key."
+  (eq entry (gethash (%entry-key entry) (slot-value cache 'table))))
+
+(defun %bad-hit (cache entry)
+  "ENTRY's stored answer did not decode: drop it and count the lookup as a miss."
   (%with-cache-lock (cache)
-    (with-slots (table hits misses) cache
-      (let ((entry (gethash key table)))
-        (when entry (%remove cache entry)))
+    (with-slots (hits misses) cache
+      (when (%current-p cache entry) (%remove cache entry))
       (decf hits)
       (incf misses))))
 
-(defun %hit-reply (octets lifetime age query)
-  "A fresh reply to QUERY from stored OCTETS, TTLs reduced by AGE."
-  (let ((reply (decode-message octets))
-        (elapsed (floor age)))
+(defun %drop (cache entry)
+  "Remove ENTRY if it is still current."
+  (%with-cache-lock (cache)
+    (when (%current-p cache entry) (%remove cache entry))))
+
+(defun %count-stale-hit (cache entry)
+  "Count a stale answer served from ENTRY, if ENTRY is still current. → boolean"
+  (%with-cache-lock (cache)
+    (when (%current-p cache entry)
+      (incf (slot-value cache 'stale-hits))
+      t)))
+
+(defun %reply-from (octets query ttl)
+  "A reply to QUERY from stored OCTETS; each record's TTL is (funcall TTL record)."
+  (let ((reply (decode-message octets)))
     (setf (dns-message-id reply) (dns-message-id query)
           (dns-message-questions reply) (mapcar #'copy-dns-question
                                                 (dns-message-questions query))
@@ -182,8 +210,40 @@ hit, else NIL."
     (dolist (section (list (dns-message-answers reply) (dns-message-authority reply)
                            (dns-message-additional reply)))
       (dolist (r section)
-        (setf (record-ttl r) (max 0 (- (min (%ttl r) lifetime) elapsed)))))
+        (setf (record-ttl r) (funcall ttl r))))
     reply))
+
+(defun %hit-reply (entry age query)
+  "A fresh reply to QUERY from ENTRY, TTLs reduced by AGE."
+  (let ((lifetime (%entry-lifetime entry))
+        (elapsed (floor age)))
+    (%reply-from (%entry-octets entry) query
+                 (lambda (r) (max 0 (- (min (%ttl r) lifetime) elapsed))))))
+
+(defun %stale-reply (cache entry query)
+  "A stale reply to QUERY from ENTRY, every TTL the cache's STALE-TTL, or NIL
+(the stored answer did not decode: ENTRY is dropped)."
+  (handler-case (%reply-from (%entry-octets entry) query
+                             (constantly (dns-cache-stale-ttl cache)))
+    (dns-format-error () (%drop cache entry) nil)))
+
+(deftype %stale-cause ()
+  "Failures of the next method after which a stale answer is served."
+  '(or dns-timeout dns-no-nameservers dns-transport-error))
+
+(defun %servfail-cause (response query)
+  "The DNS-SERVER-FAILURE for a SERVFAIL RESPONSE to QUERY, not signalled."
+  (let ((q (first (dns-message-questions query))))
+    (make-condition (%rcode-condition :servfail) :rcode :servfail
+                                                 :name (dns-question-name q)
+                                                 :rr-type (dns-question-type q)
+                                                 :response response)))
+
+(defun %warn-stale (entry age query cause)
+  (let ((q (first (dns-message-questions query))))
+    (warn 'dns-stale-answer :name (dns-question-name q) :rr-type (dns-question-type q)
+                            :age (floor age) :cause cause))
+  (dolist (w (%entry-warnings entry)) (warn w)))
 
 (defun %storable-octets (response)
   "RESPONSE's wire form, EDNS options dropped (they belong to one exchange).
@@ -262,16 +322,30 @@ DO and CD bits. → number removed."
          (key (and cache (%cache-key message))))
     (if (null key)
         (call-next-method)
-        (multiple-value-bind (octets lifetime age warnings) (%cache-lookup cache key)
-          (let ((reply (and octets
-                            (handler-case (%hit-reply octets lifetime age message)
-                              (dns-format-error () (%bad-hit cache key) nil)))))
-            (if reply
-                (progn (dolist (w warnings) (warn w))
-                  reply)
-                (let* ((seen '())
-                       (response (handler-bind ((dns-privacy-downgrade
-                                                  (lambda (w) (push w seen))))
-                                   (call-next-method))))   ; no lock held here
-                  (%cache-store cache key response (reverse seen))
-                  response)))))))
+        (multiple-value-bind (entry age state) (%cache-lookup cache key)
+          (let ((hit (and (eq state :fresh)
+                          (handler-case (%hit-reply entry age message)
+                            (dns-format-error () (%bad-hit cache entry) nil)))))
+            (if hit
+                (progn (dolist (w (%entry-warnings entry)) (warn w))
+                  hit)
+                (let ((stale (and (eq state :stale) entry)))
+                  (multiple-value-bind (reply cause)
+                      (block asked
+                        (flet ((serve (cause)   ; returns only when nothing can be served
+                                 (let ((reply (%stale-reply cache stale message)))
+                                   (when (and reply (%count-stale-hit cache stale))
+                                     (return-from asked (values reply cause))))))
+                          (let* ((seen '())
+                                 (response (handler-bind ((dns-privacy-downgrade
+                                                            (lambda (w) (push w seen)))
+                                                          (%stale-cause
+                                                            (lambda (c) (when stale (serve c)))))
+                                             (call-next-method)))) ; no lock held here
+                            (when (and stale (eq (dns-message-rcode response) :servfail))
+                              (serve (%servfail-cause response message)))
+                            (%cache-store cache key response (reverse seen))
+                            response)))
+                    (when cause                 ; after the unwind: no handler of ours
+                      (%warn-stale stale age message cause))
+                    reply))))))))

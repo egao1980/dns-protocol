@@ -70,6 +70,6 @@
    #:resolver-ndots #:resolver-padding #:resolver-privacy #:resolver-fallback
    #:resolver-response-matches-p
    #:+edns-padding-option+ #:pad-message #:message-padding
-   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records #:define-record-type #:dns-no-nameservers-refusals #:dns-privacy-downgrade-decision #:*dns-privacy-policy* #:server-label #:dns-cache #:make-dns-cache #:dns-cache-max-entries #:dns-cache-max-ttl #:dns-cache-max-negative-ttl #:dns-cache-size #:dns-cache-hits #:dns-cache-misses #:dns-cache-flush #:resolver-cache))
+   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records #:define-record-type #:dns-no-nameservers-refusals #:dns-privacy-downgrade-decision #:*dns-privacy-policy* #:server-label #:dns-cache #:make-dns-cache #:dns-cache-max-entries #:dns-cache-max-ttl #:dns-cache-max-negative-ttl #:dns-cache-size #:dns-cache-hits #:dns-cache-misses #:dns-cache-flush #:resolver-cache #:dns-cache-stale-window #:dns-cache-stale-ttl #:dns-cache-stale-hits #:dns-stale-answer #:dns-stale-answer-name #:dns-stale-answer-rr-type #:dns-stale-answer-age #:dns-stale-answer-cause))
 
 (in-package #:dns-protocol)
