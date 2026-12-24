@@ -31,6 +31,31 @@
   (additional '() :type list)           ; the OPT record is EDNS, not here
   (edns nil :type (or null dns-edns)))
 
+(defparameter *header-flags*
+  '((:qr 15 dns-message-qr "QR") (:aa 10 dns-message-aa "AA") (:tc 9 dns-message-tc "TC")
+    (:rd 8 dns-message-rd "RD") (:ra 7 dns-message-ra "RA") (:ad 5 dns-message-ad "AD")
+    (:cd 4 dns-message-cd "CD"))
+  "Header flags: (initarg bit accessor text), in wire order.")
+
+(defparameter *sections*
+  '(("ANSWER" dns-message-answers :answers)
+    ("AUTHORITY" dns-message-authority :authority)
+    ("ADDITIONAL" dns-message-additional :additional))
+  "Record sections: (title accessor initarg), in wire order.")
+
+(defun %flags-word (message)
+  "The header flag bits set in MESSAGE."
+  (loop for (nil bit accessor) in *header-flags*
+        when (funcall accessor message) sum (ash 1 bit)))
+
+(defun %flags-initargs (word)
+  "MAKE-DNS-MESSAGE flag arguments for the header flags WORD."
+  (loop for (initarg bit) in *header-flags* append (list initarg (logbitp bit word))))
+
+(defun %flag-names (message)
+  (loop for (nil nil accessor text) in *header-flags*
+        when (funcall accessor message) collect text))
+
 (defun random-message-id ()
   "A random 16-bit query id from secrets-protocol's CSPRNG: RANDOM-BYTES on
 SECRETS-PROTOCOL:*SECRETS-BACKEND*, or the OS CSPRNG when that is NIL.
@@ -56,36 +81,29 @@ advertises UDP-SIZE (the 2020 DNS flag day value by default)."
   (string-right-trim
    '(#\Newline)
    (with-output-to-string (s)
-    (format s "id ~d~%" (dns-message-id message))
-    (format s "opcode ~a~%" (%mnemonic-text (dns-message-opcode message) "OPCODE"))
-    (format s "rcode ~a~%" (%mnemonic-text (dns-message-rcode message) "RCODE"))
-    (format s "flags~{ ~a~}~%"
-            (loop for (flag . text) in '((dns-message-qr . "QR") (dns-message-aa . "AA")
-                                         (dns-message-tc . "TC") (dns-message-rd . "RD")
-                                         (dns-message-ra . "RA") (dns-message-ad . "AD")
-                                         (dns-message-cd . "CD"))
-                  when (funcall flag message) collect text))
-    (let ((e (dns-message-edns message)))
-      (when e
-        (format s "edns ~d~%" (dns-edns-version e))
-        ;; dnspython keeps the extended rcode bits among its EDNS flags, so
-        ;; it prints an eflags line (maybe empty) whenever any bit is set
-        (when (or (dns-edns-dnssec-ok e) (/= 0 (dns-edns-flags e))
-                  (> (rcode-code (dns-message-rcode message)) 15))
-          (format s "eflags ~:[~;DO~]~%"
-                  (or (dns-edns-dnssec-ok e) (logbitp 15 (dns-edns-flags e)))))
-        (format s "payload ~d~%" (dns-edns-udp-size e))
-        ;; dnspython's text of an option it has no class for (padding among
-        ;; them); NSID, ECS, COOKIE, EDE and REPORTCHANNEL it prints its own way
-        (loop for (code) in (dns-edns-options e)
-              do (format s "option Generic ~d~%" code))))
-    (format s ";QUESTION~%")
-    (dolist (q (dns-message-questions message))
-      (format s "~a ~a ~a~%" (name-text (dns-question-name q))
-              (rr-class-text (dns-question-class q)) (rr-type-text (dns-question-type q))))
-    (loop for (title records) in (list (list "ANSWER" (dns-message-answers message))
-                                       (list "AUTHORITY" (dns-message-authority message))
-                                       (list "ADDITIONAL" (dns-message-additional message)))
-          do (format s ";~a~%" title)
-             (dolist (r records)
-               (format s "~a~%" (record-text r)))))))
+     (format s "id ~d~%" (dns-message-id message))
+     (format s "opcode ~a~%" (%mnemonic-text (dns-message-opcode message) "OPCODE"))
+     (format s "rcode ~a~%" (%mnemonic-text (dns-message-rcode message) "RCODE"))
+     (format s "flags~{ ~a~}~%" (%flag-names message))
+     (let ((e (dns-message-edns message)))
+       (when e
+         (format s "edns ~d~%" (dns-edns-version e))
+         ;; dnspython keeps the extended rcode bits among its EDNS flags, so
+         ;; it prints an eflags line (maybe empty) whenever any bit is set
+         (when (or (dns-edns-dnssec-ok e) (/= 0 (dns-edns-flags e))
+                   (> (rcode-code (dns-message-rcode message)) 15))
+           (format s "eflags ~:[~;DO~]~%"
+                   (or (dns-edns-dnssec-ok e) (logbitp 15 (dns-edns-flags e)))))
+         (format s "payload ~d~%" (dns-edns-udp-size e))
+         ;; dnspython's text of an option it has no class for (padding among
+         ;; them); NSID, ECS, COOKIE, EDE and REPORTCHANNEL it prints its own way
+         (loop for (code) in (dns-edns-options e)
+               do (format s "option Generic ~d~%" code))))
+     (format s ";QUESTION~%")
+     (dolist (q (dns-message-questions message))
+       (format s "~a ~a ~a~%" (name-text (dns-question-name q))
+               (rr-class-text (dns-question-class q)) (rr-type-text (dns-question-type q))))
+     (loop for (title accessor) in *sections*
+           do (format s ";~a~%" title)
+              (dolist (r (funcall accessor message))
+                (format s "~a~%" (record-text r)))))))

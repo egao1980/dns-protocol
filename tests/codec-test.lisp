@@ -73,3 +73,17 @@
   (ok (signals (encode-message
                 (make-dns-message :answers (list (make-record :txt "x" :data (list (make-string 256 :initial-element #\a))))))
                'dns-syntax-error)))
+
+(deftest-parametrize header-flag-alone
+    ((flag bit text) :ids ("qr" "aa" "tc" "rd" "ra" "ad" "cd")
+     (:qr 15 "QR") (:aa 10 "AA") (:tc 9 "TC") (:rd 8 "RD")
+     (:ra 7 "RA") (:ad 5 "AD") (:cd 4 "CD"))
+  ;; #20: each flag alone goes to its bit, comes back, and prints alone
+  (let* ((m (make-dns-message :id 1 flag t))
+         (octets (encode-message m))
+         (back (decode-message octets)))
+    (ok (= (ash 1 bit) (logior (ash (aref octets 2) 8) (aref octets 3))))
+    (ok (equal (format nil "flags ~a" text)
+               (find-if (lambda (line) (eql 0 (search "flags" line)))
+                        (uiop:split-string (message-text back) :separator '(#\Newline)))))
+    (ok (equalp m back))))

@@ -221,26 +221,19 @@ ignoring ASCII case, as in BIND and dnspython)."
     (when (and (> rcode 15) (null edns))
       (error 'dns-syntax-error :message "an extended rcode needs EDNS"))
     (%w16 w (dns-message-id m))
-    (%w16 w (logior (if (dns-message-qr m) #x8000 0)
+    (%w16 w (logior (%flags-word m)
                     (ash (opcode-code (dns-message-opcode m)) 11)
-                    (if (dns-message-aa m) #x0400 0)
-                    (if (dns-message-tc m) #x0200 0)
-                    (if (dns-message-rd m) #x0100 0)
-                    (if (dns-message-ra m) #x0080 0)
-                    (if (dns-message-ad m) #x0020 0)
-                    (if (dns-message-cd m) #x0010 0)
                     (ldb (byte 4 0) rcode)))
     (%w16 w (length (dns-message-questions m)))
-    (%w16 w (length (dns-message-answers m)))
-    (%w16 w (length (dns-message-authority m)))
-    (%w16 w (+ (length (dns-message-additional m)) (if edns 1 0)))
+    (loop for (nil accessor initarg) in *sections*
+          do (%w16 w (+ (length (funcall accessor m))
+                        (if (and edns (eq initarg :additional)) 1 0))))
     (dolist (q (dns-message-questions m))
       (%write-name w (dns-question-name q))
       (%w16 w (rr-type-code (dns-question-type q)))
       (%w16 w (rr-class-code (dns-question-class q))))
-    (dolist (r (dns-message-answers m)) (%write-record w r))
-    (dolist (r (dns-message-authority m)) (%write-record w r))
-    (dolist (r (dns-message-additional m)) (%write-record w r))
+    (loop for (nil accessor) in *sections*
+          do (dolist (r (funcall accessor m)) (%write-record w r)))
     (when edns (%write-opt w edns rcode))
     (when (> (%wpos w) #xFFFF)
       (error 'dns-syntax-error :message "message longer than 65535 octets"))
@@ -298,44 +291,40 @@ DNS-FORMAT-ERROR with the octet offset; input longer than MAX-SIZE too."
       (%bad r "message of ~d octets is shorter than the header" (length buf)))
     (let* ((id (%u16 r))
            (flags (%u16 r))
-           (qd (%u16 r)) (an (%u16 r)) (ns (%u16 r)) (ar (%u16 r))
+           (qd (%u16 r))
+           (counts (loop repeat (length *sections*) collect (%u16 r)))
            (edns nil)
            (high-rcode 0))
       ;; cheap bound before allocating: a question takes ≥ 5 octets, a record ≥ 11
-      (when (> (+ (* 5 qd) (* 11 (+ an ns ar))) (- (length buf) 12))
-        (%bad r "section counts (~d ~d ~d ~d) do not fit in ~d octets"
-              qd an ns ar (length buf)))
-      (let* ((questions (loop repeat qd
-                              collect (let ((name (%read-name r)))
-                                        (%make-dns-question name (rr-type-keyword (%u16 r))
-                                                            (rr-class-keyword (%u16 r))))))
-             (answers '()) (authority '()) (additional '()))
+      (when (> (+ (* 5 qd) (* 11 (reduce #'+ counts))) (- (length buf) 12))
+        (%bad r "section counts (~d~{ ~d~}) do not fit in ~d octets"
+              qd counts (length buf)))
+      (let ((questions (loop repeat qd
+                             collect (let ((name (%read-name r)))
+                                       (%make-dns-question name (rr-type-keyword (%u16 r))
+                                                           (rr-class-keyword (%u16 r))))))
+            (sections '()))
         (flet ((section (count where)
                  (loop repeat count
                        for at = (%reader-pos r)
-                       collect (multiple-value-bind (rec opt high) (%read-record r)
-                                 (if (eq rec :opt)
-                                     (progn
-                                       (unless (eq where :additional)
-                                         (setf (%reader-pos r) at)
-                                         (%bad r "OPT record outside the additional section"))
-                                       (when edns
-                                         (setf (%reader-pos r) at)
-                                         (%bad r "more than one OPT record"))
-                                       (setf edns opt high-rcode high)
-                                       nil)
-                                     rec)))))
-          (setf answers (section an :answer)
-                authority (section ns :authority)
-                additional (remove nil (section ar :additional))))
+                       for (rec opt high) = (multiple-value-list (%read-record r))
+                       if (eq rec :opt)
+                         do (unless (eq where :additional)
+                              (setf (%reader-pos r) at)
+                              (%bad r "OPT record outside the additional section"))
+                            (when edns
+                              (setf (%reader-pos r) at)
+                              (%bad r "more than one OPT record"))
+                            (setf edns opt high-rcode high)
+                       else collect rec)))
+          (loop for (nil nil initarg) in *sections*
+                for count in counts
+                do (setf sections (list* (section count initarg) initarg sections))))
         (unless (= (%reader-pos r) (length buf))
           (%bad r "~d octet~:p after the last record" (- (length buf) (%reader-pos r))))
-        (make-dns-message
-         :id id
-         :qr (logbitp 15 flags)
-         :opcode (opcode-keyword (ldb (byte 4 11) flags))
-         :aa (logbitp 10 flags) :tc (logbitp 9 flags) :rd (logbitp 8 flags)
-         :ra (logbitp 7 flags) :ad (logbitp 5 flags) :cd (logbitp 4 flags)
-         :rcode (rcode-keyword (logior (ash high-rcode 4) (ldb (byte 4 0) flags)))
-         :questions questions :answers answers :authority authority
-         :additional additional :edns edns)))))
+        (apply #'make-dns-message
+               :id id
+               :opcode (opcode-keyword (ldb (byte 4 11) flags))
+               :rcode (rcode-keyword (logior (ash high-rcode 4) (ldb (byte 4 0) flags)))
+               :questions questions :edns edns
+               (append (reverse sections) (%flags-initargs flags)))))))
