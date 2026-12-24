@@ -201,3 +201,30 @@ exchange with one server failed. Restarts, around that one exchange:
 
 Declining is the usual failover: a timed-out server is asked again next round,
 one that failed below DNS is not. RESOLVE's USE-VALUE and RETRY are further out."))
+
+;;; Designated resolvers (0.11.0, RFC 9462).
+
+(define-condition dns-designation-unsupported (dns-error)
+  ((designation :initarg :designation :reader dns-designation-unsupported-designation)
+   (system :initarg :system :initform nil
+           :documentation "The system whose method would handle the designation."))
+  (:report (lambda (c s)
+             (write-string
+              (%text "No resolver for the designation ~a: load ~:[its backend~;~:*~a~]"
+                     (dns-designation-unsupported-designation c)
+                     (slot-value c 'system))
+              s)))
+  (:documentation "MAKE-DESIGNATED-RESOLVER has no method for this designation: its
+backend (dns-backend-doh, dns-backend-dot) is not loaded."))
+
+(define-condition dns-no-designation (dns-error)
+  ((address :initarg :address :initform nil :reader dns-no-designation-address
+            :documentation "The plain resolver's IP."))
+  (:report (lambda (c s)
+             (write-string
+              (%text "No designated resolver of ~a can be used"
+                     (and (dns-no-designation-address c)
+                          (ip-protocol:ip-string (dns-no-designation-address c))))
+              s)))
+  (:documentation "A DDR-RESOLVER found no usable designation (none, all skipped,
+no backend). Restart USE-PLAIN-RESOLVER: send this query to the plain resolver."))

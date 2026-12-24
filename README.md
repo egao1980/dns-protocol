@@ -233,6 +233,44 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
   miss; `dns-cache-stale-hits` counts stale answers served. Serving does not
   refresh the entry; a fresh cacheable answer replaces it.
 
+## Designated resolvers (DDR) *(0.11.0)*
+
+RFC 9462: ask the plain resolver, known by IP, for `_dns.resolver.arpa`
+SVCB and learn the DoH / DoT resolvers that stand for it. dns-protocol
+returns them as data; `dns-backend-doh` and `dns-backend-dot` build the
+resolvers.
+
+```lisp
+(multiple-value-bind (designations skipped ttl)
+    (dns-protocol:discover-designated-resolvers plain "192.168.1.1" :privacy :opportunistic)
+  (let ((d (first designations)))
+    (list (dns-protocol:designation-protocol d)   ; :doh
+          (dns-protocol:designation-url d)        ; "https://dns.example/dns-query{?dns}"
+          (dns-protocol:designation-mode d))))    ; :opportunistic (private address)
+
+;; with dns-backend-doh and / or dns-backend-dot loaded:
+(let ((r (dns-protocol:make-ddr-resolver plain "8.8.8.8")))
+  (dns-protocol:resolve "example.com" :a :resolver r))  ; discovers, then asks the designation
+```
+
+- One query, `_dns.resolver.arpa` SVCB. NXDOMAIN / NODATA: no designations;
+  other failures are signalled. ADDRESS must be an IP (`ip-parse-error`).
+- Per record, in alpn order: one DoH (`"h2"`, `"http/1.1"`) and one DoT
+  (`"dot"`). Skipped records come back with a reason: `:alias-mode`,
+  `:bad-target`, `:unknown-mandatory`, `:no-alpn`, `:no-dohpath`,
+  `:unsupported-alpn`. Order: SvcPriority, answer order, alpn order.
+- Mode from `*dns-privacy-policy*` (action `"unverified-designation"`):
+  `:opportunistic` only with `:privacy :opportunistic` and a private or
+  link-local ADDRESS; then `designation-addresses` is ADDRESS alone.
+  Otherwise `:verified`: hints, then A / AAAA glue; the backend also checks
+  that the certificate names ADDRESS.
+- `make-ddr-resolver`: discovers on the first query, again after the SVCB
+  TTL; passes over designations whose backend is missing
+  (`dns-designation-unsupported`). None usable: `dns-no-designation`,
+  restart `use-plain-resolver`. The `ddr-resolver` lock is not recursive:
+  a MAKER that queries the same DDR resolver deadlocks. A replaced resolver
+  is dropped, not closed.
+
 ## Tests
 
 - `tests/svcb-gold.sexp` *(0.8.0)*: SVCB / HTTPS messages and 23 malformed
@@ -256,6 +294,9 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
 
 ## Changes
 
+- 0.11.0: discovery of designated resolvers, RFC 9462
+  (`discover-designated-resolvers`, `dns-designation`,
+  `make-designated-resolver`, `make-ddr-resolver`) (#8).
 - 0.10.0: serve-stale for the answer cache, RFC 8767 (`:stale-window`,
   `:stale-ttl`, `dns-cache-stale-hits`, `dns-stale-answer`) (#27).
 - 0.9.0 (breaking): condition messages build under `*print-readably*` t
