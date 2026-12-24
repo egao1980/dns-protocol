@@ -140,13 +140,13 @@ default), §4.2 (ports), §5 (dohpath MUST); RFC 9460 §8 (mandatory).
 
 ## Lands in the backends afterwards (filed)
 
-- **cl-stack-ssl:** `certificate-names-host-p (der host)`: the IP (or DNS)
+- **cl-stack-ssl#72:** `certificate-names-host-p (der host)`: the IP (or DNS)
   check of `ssl-verify-peer` on a DER certificate, for http-backend-async's
   `:tls-peer-check`, which gets DER octets only.
-- **dns-backend-doh:** `make-designated-resolver ((d doh-designation) &key …)`
+- **dns-backend-doh#7:** `make-designated-resolver ((d doh-designation) &key …)`
   → `make-doh-resolver` over `designation-url` with `:addresses`, a peer check
   that adds the IP check, privacy per mode.
-- **dns-backend-dot:** `make-designated-resolver ((d dot-designation) &key …)`
+- **dns-backend-dot#11:** `make-designated-resolver ((d dot-designation) &key …)`
   → `make-dot-resolver` (name, port, addresses), `%authenticate` also runs
   `ssl-verify-peer` with the IP literal (already public), privacy per mode.
 
