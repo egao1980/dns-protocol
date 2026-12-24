@@ -1,6 +1,7 @@
 # dns-protocol
 
-DNS record queries for cl-stack: A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA.
+DNS record queries for cl-stack: A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA,
+SVCB and HTTPS.
 The CLOS protocol, a strict wire codec and the conditions. Python's
 [dnspython](https://www.dnspython.org/) is the reference: the codec is checked
 against it, both ways.
@@ -42,7 +43,39 @@ class, the codec, `make-record`'s coercion and the presentation text.
 ```
 
 Field kinds: `:u8 :u16 :u32 :name :ipv4 :ipv6`, `:strings` (character-strings
-to the end) and `:octets` (the rest).
+to the end), `:octets` (the rest), `:uncompressed-name` (never compressed, a
+compression pointer refused when reading) and `:svc-params` (SVCB SvcParams to
+the end) *(0.8.0)*.
+
+### SVCB and HTTPS *(0.8.0)*
+
+`svcb-record` (RFC 9460) and its subclass `https-record`: `svcb-priority`
+(0 = AliasMode, `svcb-alias-mode-p`), `svcb-target` (`"."` for the root) and
+`svcb-params`, an alist in key order. `svcb-param` takes a keyword, a code or
+text (`"alpn"`, `"ALPN"`, `"key667"`) and returns `(values value present-p)`.
+
+| key (code) | value |
+|---|---|
+| `:mandatory` (0) | list of keys |
+| `:alpn` (1) | list of strings |
+| `:no-default-alpn` (2), `:ohttp` (8) | `t` |
+| `:port` (3) | integer |
+| `:ipv4hint` (4), `:ipv6hint` (6) | list of ip-protocol addresses |
+| `:ech` (5) | octets (an ECHConfigList) |
+| `:dohpath` (7, RFC 9461) | string |
+| any other code | integer key, raw octets |
+
+```lisp
+(dns-protocol:make-record :https "example.com" :ttl 300 :priority 1 :target "."
+                          :params '((:port . 443) (:alpn "h2" "h3")))
+;; → #<HTTPS-RECORD example.com. 300 IN HTTPS 1 . alpn="h2,h3" port="443">
+```
+
+`make-record` sorts the params by key, sorts the mandatory keys and parses hint
+addresses from text. The decoder refuses what dnspython refuses (key order,
+value lengths, the mandatory rules, a compressed TargetName) with
+`dns-format-error`; an AliasMode record with params decodes and keeps them
+(RFC 9460 §2.4.2). Base64 (ech) and UTF-8 (dohpath) come from encoding-protocol.
 
 `resolve` follows CNAMEs in the answer and applies the resolver's search list
 (`:search nil` turns it off).
@@ -177,6 +210,8 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
 
 ## Tests
 
+- `tests/svcb-gold.sexp` *(0.8.0)*: SVCB / HTTPS messages and 23 malformed
+  ones from dnspython (`parity/svcb-gold.py`), checked the same way.
 - `tests/gold.sexp`: 20 messages dnspython built, encoded and printed, plus
   17 malformed ones dnspython refuses. We decode each to the same text,
   encode it back to the same octets, and refuse the bad ones. Regenerate
@@ -189,10 +224,13 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
 
 - An OS resolver backend (getaddrinfo / res_query / DnsQuery).
 - DNSSEC validation; record types beyond the list above decode as `generic-record`.
+- Presentation-format parsing of records (SVCB `from_text` included).
 - IDNA: convert internationalized names to A-labels first (`cl-stack-idna`).
 
 ## Changes
 
+- 0.8.0: typed SVCB and HTTPS records (RFC 9460, dohpath, ohttp), field kinds
+  `:uncompressed-name` and `:svc-params`; new dependency encoding-protocol (#28).
 - 0.7.0: answer cache on every `dns-resolver` (`:cache`, `make-dns-cache`,
   `dns-cache-flush`), RFC 2308 negative caching, LRU bound (#9).
 - 0.6.0: a refused cleartext fallback after timeouts signals

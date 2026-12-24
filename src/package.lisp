@@ -36,6 +36,13 @@
    #:srv-record #:srv-priority #:srv-weight #:srv-port #:srv-target
    #:soa-record #:soa-mname #:soa-rname #:soa-serial #:soa-refresh #:soa-retry
    #:soa-expire #:soa-minimum
+   #:svcb-record
+   #:https-record
+   #:svcb-priority
+   #:svcb-target
+   #:svcb-params
+   #:svcb-param
+   #:svcb-alias-mode-p
    #:generic-record #:record-data
    #:make-record #:rdata-text #:record-text
    ;; messages

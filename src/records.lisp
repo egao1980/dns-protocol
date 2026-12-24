@@ -157,7 +157,9 @@
 other record types build on) from its RDATA layout, in wire order. Each spec is
 (SLOT KIND &key ACCESSOR INITARG COMPRESS DOCUMENTATION); KIND is one of :U8
 :U16 :U32 :NAME :IPV4 :IPV6 :STRINGS (character-strings to the end) :OCTETS
-(the rest of the RDATA). ACCESSOR defaults to NAME without -RECORD, a hyphen
+(the rest of the RDATA) :UNCOMPRESSED-NAME (never compressed, a compression
+pointer refused on read: SVCB's TargetName) :SVC-PARAMS (SVCB SvcParams to the
+end, an alist in key order). ACCESSOR defaults to NAME without -RECORD, a hyphen
 and SLOT (SRV-RECORD's PORT: SRV-PORT); INITARG to SLOT's keyword; COMPRESS
 (names only, default T) to compressing the name. Options: (:SUPERCLASS class),
 (:DOCUMENTATION text). The class gets the codec, MAKE-RECORD's coercion and the
@@ -229,7 +231,9 @@ presentation text; specialize RDATA-TEXT for a different text."
   "Make a record of TYPE (:A, :MX, …) owned by NAME. The other INITARGS are the
 type's fields: :ADDRESS (an IP address or its text), :TARGET, :PREFERENCE
 :EXCHANGE, :DATA (TXT: a list of strings or octet vectors; generic: octets),
-:PRIORITY :WEIGHT :PORT :TARGET, :MNAME :RNAME :SERIAL :REFRESH :RETRY :EXPIRE :MINIMUM."
+:PRIORITY :WEIGHT :PORT :TARGET, :MNAME :RNAME :SERIAL :REFRESH :RETRY :EXPIRE :MINIMUM,
+SVCB / HTTPS :PRIORITY :TARGET :PARAMS (an alist; sorted by key code, mandatory
+keys sorted, hint addresses parsed from text)."
   (let* ((type (rr-type-keyword (rr-type-code type)))
          (class-name (record-class-for type))
          (layout (gethash class-name *record-layouts*))
