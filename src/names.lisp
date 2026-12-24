@@ -96,11 +96,13 @@ convert internationalized names to A-labels (IDNA) first."
 (defun %down (b)
   (if (<= 65 b 90) (+ b 32) b))
 
+(defun %labels-equal (la lb)
+  (and (= (length la) (length lb))
+       (every #'%label-equal la lb)))
+
 (defun name-equal (a b)
   "True when names A and B are the same name (ASCII case ignored)."
-  (let ((la (name-labels a)) (lb (name-labels b)))
-    (and (= (length la) (length lb))
-         (every #'%label-equal la lb))))
+  (%labels-equal (name-labels a) (name-labels b)))
 
 (defun reverse-name (address)
   "ADDRESS (an IP-PROTOCOL address or its text) → its PTR name:

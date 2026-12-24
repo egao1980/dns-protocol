@@ -44,25 +44,26 @@ CLASS).")
 
 (defun answer-records (response name type)
   "The records of TYPE for NAME in RESPONSE's answer section, following the
-CNAME chain from NAME. → (values records final-name)."
-  (let ((answers (dns-message-answers response))
-        (current name))
-    (loop repeat *max-cname-chain*
-          do (let ((hits (remove-if-not
-                          (lambda (r)
-                            (and (name-equal (record-name r) current)
-                                 (or (eq type :any) (eql (record-type r) type))))
-                          answers)))
-               (when hits
-                 (return-from answer-records (values hits current)))
-               (let ((cname (find-if (lambda (r)
-                                       (and (typep r 'cname-record)
-                                            (name-equal (record-name r) current)))
-                                     answers)))
-                 (if cname
-                     (setf current (record-target cname))
-                     (return-from answer-records (values '() current))))))
-    (values '() current)))
+CNAME chain from NAME. TYPE is a keyword, code or text, as for RESOLVE; :ANY
+matches every type. → (values records final-name chain-too-long-p): the third
+value is true when the chain is longer than *MAX-CNAME-CHAIN* (no records)."
+  (let ((type (rr-type-keyword (rr-type-code type)))
+        (answers (mapcar (lambda (r) (cons (name-labels (record-name r)) r))
+                         (dns-message-answers response)))
+        (current name)
+        (steps 0))
+    (loop
+      (let* ((labels (name-labels current))
+             (owned (loop for (owner . r) in answers
+                          when (%labels-equal owner labels) collect r))
+             (hits (remove-if-not (lambda (r) (or (eq type :any) (eql (record-type r) type)))
+                                  owned))
+             (cname (find-if (lambda (r) (typep r 'cname-record)) owned)))
+        (when (or hits (null cname))
+          (return (values hits current nil)))
+        (setf current (record-target cname))
+        (when (>= (incf steps) *max-cname-chain*)
+          (return (values '() current t)))))))
 
 (defun %rcode-condition (rcode)
   (case rcode

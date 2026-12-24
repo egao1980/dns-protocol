@@ -60,6 +60,30 @@
                (mapcar #'ip-protocol:ip-string (resolve-addresses "v4only.example.com"))))
     (ok (equal '("host.example.com") (reverse-lookup "192.0.2.1")))))
 
+(deftest answer-records-type-designators
+  ;; #14: the same type designators as RESOLVE.
+  (let ((response (make-dns-message
+                   :answers (list (make-record :cname "www.example.com" :target "Example.COM")
+                                  (make-record :mx "example.com" :preference 10
+                                               :exchange "mx.example.com")))))
+    (dolist (type (list :mx "MX" "mx" 15 "TYPE15"))
+      (ok (= 1 (length (answer-records response "www.example.com" type)))
+          (format nil "type ~S" type)))
+    (ok (equal "Example.COM" (nth-value 1 (answer-records response "www.example.com" :mx))))
+    (ok (= 1 (length (answer-records response "www.example.com" :any))))
+    (ok (= 1 (length (answer-records response "www.example.com" "CNAME"))))
+    (ok (signals (answer-records response "www.example.com" "NOPE") 'dns-syntax-error)))
+  ;; a CNAME loop: no records, and the third value says the chain ran out
+  (let ((loop (make-dns-message
+               :answers (list (make-record :cname "a.example" :target "b.example")
+                              (make-record :cname "b.example" :target "a.example"))))
+        (nodata (make-dns-message :answers '())))
+    (multiple-value-bind (records final too-long) (answer-records loop "a.example" :a)
+      (declare (ignore final))
+      (ok (null records))
+      (ok too-long))
+    (ok (null (nth-value 2 (answer-records nodata "a.example" :a))))))
+
 (deftest resolve-conditions
   (let ((*dns-resolver* (fake)))
     (ok (signals (resolve "missing.example.com" :a) 'dns-name-error))
