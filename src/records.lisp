@@ -84,10 +84,10 @@
 
 (%define-field-kind :ipv4
                     :size 4
-                    :read (lambda (rd) (make-instance 'ip-protocol:ipv4-address :value (%u32 rd)))
+                    :read (lambda (rd) (ip-protocol:ip-from-octets (%octets rd 4)))
                     :write (lambda (w v &key compress)
                              (declare (ignore compress))
-                             (%w32 w (ip-protocol:ip-integer v)))
+                             (%wbytes w (ip-protocol:ip-octets v)))
                     :text #'ip-protocol:ip-string
                     :coerce (lambda (v) (if (stringp v) (ip-protocol:parse-ip v) v))
                     :valid (lambda (v) (typep v 'ip-protocol:ipv4-address))
@@ -95,15 +95,10 @@
 
 (%define-field-kind :ipv6
                     :size 16
-                    :read (lambda (rd)
-                            (make-instance 'ip-protocol:ipv6-address
-                                           :value (loop with v = 0 repeat 16
-                                                        do (setf v (logior (ash v 8) (%u8 rd)))
-                                                        finally (return v))))
+                    :read (lambda (rd) (ip-protocol:ip-from-octets (%octets rd 16)))
                     :write (lambda (w v &key compress)
                              (declare (ignore compress))
-                             (let ((n (ip-protocol:ip-integer v)))
-                               (loop for i from 15 downto 0 do (%w8 w (ldb (byte 8 (* 8 i)) n)))))
+                             (%wbytes w (ip-protocol:ip-octets v)))
                     :text #'ip-protocol:ip-string
                     :coerce (lambda (v) (if (stringp v) (ip-protocol:parse-ip v) v))
                     :valid (lambda (v) (typep v 'ip-protocol:ipv6-address))

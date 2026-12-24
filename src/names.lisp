@@ -113,9 +113,8 @@ convert internationalized names to A-labels (IDNA) first."
                      (error 'dns-syntax-error :cause e
                                               :message (format nil "not an IP address: ~s" address))))
                  address))
-         (v (ip-protocol:ip-integer ip)))
+         (octets (reverse (coerce (ip-protocol:ip-octets ip) 'list))))
     (if (ip-protocol:ipv4-address-p ip)
-        (format nil "~d.~d.~d.~d.in-addr.arpa"
-                (ldb (byte 8 0) v) (ldb (byte 8 8) v) (ldb (byte 8 16) v) (ldb (byte 8 24) v))
+        (format nil "~{~d.~}in-addr.arpa" octets)
         (format nil "~{~(~x~).~}ip6.arpa"
-                (loop for i from 0 below 32 collect (ldb (byte 4 (* 4 i)) v))))))
+                (loop for o in octets collect (ldb (byte 4 0) o) collect (ldb (byte 4 4) o))))))

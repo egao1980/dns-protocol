@@ -3,7 +3,7 @@
   :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA), strict wire codec, resolver protocol, conditions"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("ip-protocol" (:version "secrets-protocol" "0.4.0")
+  :depends-on ((:version "ip-protocol" "0.3.0") (:version "secrets-protocol" "0.4.0")
                ;; the privacy policy of SERVER-RESOLVER, on the default Datalog backend
                (:version "policy-protocol" "0.6.1") (:version "logic-backend-datalog" "0.8.1"))
   :serial t
