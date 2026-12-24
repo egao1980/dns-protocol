@@ -150,6 +150,31 @@ When every server failed: `dns-no-nameservers` with each `(server . error)`.
 | `dns-tls-authentication-error` | the certificate is not trusted or not for the server's name |
 | `dns-tls-pin-error` | the server's key is not one of the SPKI pins (`dns-tls-pin-error-pins`, `-actual`) |
 
+## Answer cache *(0.7.0)*
+
+Any `dns-resolver` keeps answers when given a cache: `:cache t` (a fresh
+`make-dns-cache`), or a `dns-cache` object, which several resolvers may share.
+Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
+
+```lisp
+(let ((r (make-instance 'my-resolver :cache (dns-protocol:make-dns-cache :max-entries 1024))))
+  (dns-protocol:resolve "example.com" :a :resolver r)   ; asks the server
+  (dns-protocol:resolve "example.com" :a :resolver r))  ; from the cache, TTLs counted down
+```
+
+- Key: the only question's name (without case, RFC 4343), type and class.
+  Other question counts and opcodes pass through.
+- Positive answers live for their smallest answer TTL (`:max-ttl`, default
+  86400); NXDOMAIN and NODATA for min(SOA TTL, SOA MINIMUM) (RFC 2308,
+  `:max-negative-ttl`, default 10800). TTL 0, TC, other rcodes and conditions
+  are not kept.
+- A hit is a fresh message with the query's id; caller changes never reach
+  the cache. LRU bound `:max-entries` (default 4096).
+- `dns-cache-size`, `dns-cache-hits`, `dns-cache-misses`;
+  `dns-cache-flush` (all, by `:name`, or `:name` + `:type` [+ `:class`]).
+- Thread safe through a `concurrency-protocol` lock. `:clock` (seconds,
+  a real) for tests.
+
 ## Tests
 
 - `tests/gold.sexp`: 20 messages dnspython built, encoded and printed, plus
@@ -168,6 +193,8 @@ When every server failed: `dns-no-nameservers` with each `(server . error)`.
 
 ## Changes
 
+- 0.7.0: answer cache on every `dns-resolver` (`:cache`, `make-dns-cache`,
+  `dns-cache-flush`), RFC 2308 negative caching, LRU bound (#9).
 - 0.6.0: a refused cleartext fallback after timeouts signals
   `dns-no-nameservers` with the refusal; `server-label` for servers in
   decisions and reports; encoder errors print addresses as text (#24).
