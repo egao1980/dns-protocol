@@ -82,12 +82,55 @@
                        (ok (find-restart 'try-next-server c)))))
       (ok (resolve "a.example" :a :resolver r)))
     (ok (equal '(401) seen)))
-  (testing "USE-VALUE from a server error"
+  (testing "USE-VALUE from a server error: a message taken as its response (#21)"
     (let ((r (scripted '(:unauthorized :ok))))
-      (ok (equal '(:x)
-                 (handler-bind ((dns-exchange-failed (lambda (c) (use-value '(:x) c))))
-                   (resolve "a.example" :a :resolver r))))
+      (ok (equal '("198.51.100.7")
+                 (mapcar (lambda (rec) (ip-protocol:ip-string (record-address rec)))
+                         (handler-bind ((dns-exchange-failed
+                                          (lambda (c)
+                                            (use-value (make-dns-message
+                                                        :qr t :rd t :ra t
+                                                        :answers (list (make-record :a "a.example" :ttl 60
+                                                                                    :address "198.51.100.7")))
+                                                       c))))
+                           (resolve "a.example" :a :resolver r)))))
       (ok (equal '(:unauthorized) (asked r))))))
+
+(deftest exchange-restarts
+  (testing "declining: a timed-out server is asked again next round"
+    (let ((r (scripted '(:timeout :servfail)))
+          (rounds '()))
+      (handler-bind ((dns-exchange-failed
+                       (lambda (c)
+                         (push (dns-exchange-failed-attempt c) rounds)
+                         (ok (realp (dns-exchange-failed-time-left c))))))
+        (ok (signals (resolve "a.example" :a :resolver r) 'dns-server-failure)))
+      (ok (equal '(:timeout :servfail :timeout) (asked r)))
+      (ok (equal '(1 2) (reverse rounds)))))
+  (testing "TRY-NEXT-SERVER: not asked again for this query"
+    (let ((r (scripted '(:timeout :servfail))))
+      (handler-bind ((dns-exchange-failed (lambda (c) (invoke-restart (find-restart 'try-next-server c)))))
+        (ok (signals (resolve "a.example" :a :resolver r) 'dns-server-failure)))
+      (ok (equal '(:timeout :servfail) (asked r)))))
+  (testing "RETRY-EXCHANGE: the same server again, now"
+    (let ((r (scripted '(:timeout :ok)))
+          (n 0))
+      (handler-bind ((dns-exchange-failed
+                       (lambda (c) (when (< (incf n) 3)
+                                     (invoke-restart (find-restart 'retry-exchange c))))))
+        (ok (resolve "a.example" :a :resolver r)))
+      (ok (equal '(:timeout :timeout :timeout :ok) (asked r)))))
+  (testing "RETRY-EXCHANGE stops at the lifetime"
+    (let ((r (scripted '(:timeout) :lifetime 1/100)))
+      (handler-bind ((dns-exchange-failed
+                       (lambda (c) (sleep 1/200) (invoke-restart (find-restart 'retry-exchange c)))))
+        (ok (signals (resolve "a.example" :a :resolver r) 'dns-timeout)))
+      (ok (<= 1 (length (asked r)) 4))))
+  (testing "USE-VALUE wants a DNS-MESSAGE"
+    (let ((r (scripted '(:dead :ok))))
+      (ok (signals (handler-bind ((dns-exchange-failed (lambda (c) (use-value '(:x) c))))
+                     (resolve "a.example" :a :resolver r))
+                   'type-error)))))
 
 (deftest server-search-list
   (let ((r (scripted '(:ok) :search '("corp.example" "lan.example") :ndots 1)))

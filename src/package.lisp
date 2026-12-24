@@ -66,6 +66,6 @@
    #:resolver-attempts #:resolver-lifetime #:resolver-rotate #:resolver-search
    #:resolver-ndots #:resolver-padding #:resolver-privacy #:resolver-fallback
    #:+edns-padding-option+ #:pad-message #:message-padding
-   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records #:define-record-type #:dns-no-nameservers-refusals #:dns-privacy-downgrade-decision #:*dns-privacy-policy* #:server-label #:dns-cache #:make-dns-cache #:dns-cache-max-entries #:dns-cache-max-ttl #:dns-cache-max-negative-ttl #:dns-cache-size #:dns-cache-hits #:dns-cache-misses #:dns-cache-flush #:resolver-cache))
+   #:query #:resolve #:resolve-addresses #:reverse-lookup #:answer-records #:define-record-type #:dns-no-nameservers-refusals #:dns-privacy-downgrade-decision #:*dns-privacy-policy* #:server-label #:dns-cache #:make-dns-cache #:dns-cache-max-entries #:dns-cache-max-ttl #:dns-cache-max-negative-ttl #:dns-cache-size #:dns-cache-hits #:dns-cache-misses #:dns-cache-flush #:resolver-cache #:retry-exchange #:dns-exchange-failed-attempt #:dns-exchange-failed-time-left))
 
 (in-package #:dns-protocol)
