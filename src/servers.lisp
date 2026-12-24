@@ -98,7 +98,7 @@ implement RESOLVER-EXCHANGE."))
   (policy-protocol:evaluate-policy
    *dns-privacy-policy*
    (list :action downgrade
-         :resources (and server (list (princ-to-string server)))
+         :resources (and server (list (server-label server)))
          :context (append (list (list "privacy" (string-downcase (resolver-privacy resolver))))
                           (and (resolver-fallback resolver) (list (list "fallback")))
                           (and (not (plusp time-left)) (list (list "no-time-left")))))))
@@ -161,8 +161,8 @@ the failover) with the TRY-NEXT-SERVER restart."
         servers)))
 
 (defun %ask-servers (resolver query)
-  "The failover loop → (values response nil), or (values nil condition) with the
-condition to signal when no server answered."
+  "The failover loop → (values response nil), or (values nil condition errors)
+when no server answered: the condition to signal and each (server . condition)."
   (let* ((servers (%ordered-servers resolver))
          (timeout (resolver-timeout resolver))
          (lifetime (or (resolver-lifetime resolver)
@@ -212,20 +212,22 @@ condition to signal when no server answered."
             ((and errors (every (lambda (e) (typep (cdr e) 'dns-timeout)) errors))
              (values nil (make-condition 'dns-timeout
                                          :seconds lifetime :name (%question-name query)
-                                         :rr-type (%question-type query))))
+                                         :rr-type (%question-type query))
+                     (reverse errors)))
             (t (values nil (make-condition
                             'dns-no-nameservers
                             :errors (reverse errors) :refusals (reverse refusals)
                             :name (%question-name query) :rr-type (%question-type query)
                             :message (if errors
                                          (princ-to-string (cdr (first errors)))
-                                         "no servers, or the lifetime was used up"))))))))
+                                         "no servers, or the lifetime was used up"))
+                       (reverse errors)))))))
 
 (defmethod resolver-query ((r server-resolver) message)
   (let ((query (if (resolver-padding r)
                    (pad-message message :block (resolver-padding r))
                    message)))
-    (multiple-value-bind (response failure) (%ask-servers r query)
+    (multiple-value-bind (response failure errors) (%ask-servers r query)
       (cond (response response)
             ((null (resolver-fallback r)) (error failure))
             (t (let ((decision (%privacy-decision r "cleartext")))
@@ -233,15 +235,17 @@ condition to signal when no server answered."
                         (warn 'dns-privacy-downgrade :kind :cleartext :cause failure
                                                      :decision decision)
                         (resolver-query (resolver-fallback r) message))
-                       ((typep failure 'dns-no-nameservers)
-                        (error 'dns-no-nameservers
-                               :errors (dns-no-nameservers-errors failure)
-                               :refusals (append (dns-no-nameservers-refusals failure)
-                                                 (list decision))
-                               :name (dns-error-name failure)
-                               :rr-type (dns-error-rr-type failure)
-                               :message (dns-error-message failure)))
-                       (t (error failure)))))))))
+                       ;; the fallback is refused: say why, timeouts included (#24)
+                       (t (error 'dns-no-nameservers
+                                 :errors errors
+                                 :refusals (append (and (typep failure 'dns-no-nameservers)
+                                                        (dns-no-nameservers-refusals failure))
+                                                   (list decision))
+                                 :name (dns-error-name failure)
+                                 :rr-type (dns-error-rr-type failure)
+                                 :message (if errors
+                                              (princ-to-string (cdr (first errors)))
+                                              "no servers, or the lifetime was used up"))))))))))
 
 (defmethod resolver-candidate-names ((r server-resolver) name)
   "resolv.conf rules: a name with a final dot alone; one with at least NDOTS

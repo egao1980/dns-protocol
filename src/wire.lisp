@@ -146,9 +146,12 @@ ignoring ASCII case, as in BIND and dnspython)."
            (let ((value (slot-value r slot)))
              (unless (funcall (%field-kind-valid kind) value)
                (error 'dns-syntax-error
-                      :message (format nil "~a record ~a: ~(~a~) ~s is not ~a"
-                                       (rr-type-text (record-type r)) (record-name r)
-                                       slot value (%field-kind-what kind))))
+                      :message (format nil "~a record ~a: ~(~a~) ~a is not ~a"
+                                       (rr-type-text (record-type r)) (record-name r) slot
+                                       (if (typep value 'ip-protocol:ip-address)
+                                           (ip-protocol:ip-string value)
+                                           (prin1-to-string value))
+                                       (%field-kind-what kind))))
              (funcall (%field-kind-write kind) w value :compress compress))))
 (defmethod %read-rdata ((r dns-record) rd length)
   (let* ((layout (%record-layout r))

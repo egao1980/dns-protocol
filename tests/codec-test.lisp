@@ -136,6 +136,14 @@
     (ok (signals (encode-message (make-dns-message :edns (make-dns-edns :options options)))
                  'dns-syntax-error))))
 
+(deftest encoder-message-shows-the-value
+  ;; #24: an address prints as text, not as the object
+  (handler-case (progn (encode-message (make-dns-message
+                                        :answers (list (make-record :a "x.example" :address "2001:db8::1"))))
+                  (ok nil))
+    (dns-syntax-error (e)
+      (ok (search "2001:db8::1" (princ-to-string e))))))
+
 (deftest-parametrize encode-refuses-out-of-range
     ((type args)
      :ids ("mx-preference-high" "mx-preference-negative" "srv-priority" "srv-weight"

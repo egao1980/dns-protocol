@@ -191,3 +191,34 @@
         (dns-no-nameservers (e)
           (ok (equal '("strict-privacy") (mapcar #'rule-id (dns-no-nameservers-refusals e))))))
       (ok (null (asked plain))))))
+
+(deftest refused-fallback-after-timeouts-says-why
+  ;; #24: every server timed out, the fallback is refused: the refusal reaches the caller
+  (let* ((plain (scripted '(:ok)))
+         (r (scripted '(:timeout) :privacy :opportunistic :fallback plain :attempts 1)))
+    (setf (resolver-privacy r) :strict)
+    (handler-case (progn (resolve "a.example" :a :resolver r) (ok nil))
+      (dns-no-nameservers (e)
+        (ok (equal '("strict-privacy") (mapcar #'rule-id (dns-no-nameservers-refusals e))))
+        (ok (every (lambda (x) (typep (cdr x) 'dns-timeout)) (dns-no-nameservers-errors e)))))
+    (ok (null (asked plain)))))
+
+(defclass labelled-server () ())
+
+(defmethod server-label ((s labelled-server)) "dot.example")
+
+(deftest server-label-in-reports-and-decisions
+  (ok (equal "127.0.0.1:5353" (server-label (cons "127.0.0.1" 5353))))
+  (let ((w (make-condition 'dns-privacy-downgrade :kind :unauthenticated
+                                                  :server (make-instance 'labelled-server))))
+    (ok (search "for dot.example" (princ-to-string w))))
+  (let ((r (scripted '(:bad-cert) :privacy :opportunistic))
+        (resources '()))
+    (handler-bind ((dns-privacy-downgrade
+                     (lambda (w)
+                       (push (with-output-to-string (s)
+                               (policy-protocol:policy-explain (dns-privacy-downgrade-decision w) s))
+                             resources)
+                       (muffle-warning w))))
+      (resolve "a.example" :a :resolver r))
+    (ok (search (server-label (first (resolver-servers r))) (first resources)))))

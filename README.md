@@ -124,7 +124,11 @@ server, one try). The class does the rest, the same for every transport:
   also after `(setf resolver-privacy)`. The decision travels with the
   outcome: `dns-privacy-downgrade-decision` (the permit),
   `dns-no-nameservers-refusals` (the forbids). `policy-protocol:policy-explain`
-  prints why.
+  prints why. A refused fallback is always `dns-no-nameservers`, also when
+  every server timed out *(0.6.0)*.
+- `server-label` *(0.6.0)* names a server in those decisions and in the
+  downgrade report: `host:port` for a `(host . port)`, `princ` otherwise.
+  Backends specialize it on their server class.
 
 Each failed exchange is announced with `dns-exchange-failed`, a plain
 condition (`signal`, so a `handler-case` on `error` around `resolve` does not
@@ -164,6 +168,9 @@ When every server failed: `dns-no-nameservers` with each `(server . error)`.
 
 ## Changes
 
+- 0.6.0: a refused cleartext fallback after timeouts signals
+  `dns-no-nameservers` with the refusal; `server-label` for servers in
+  decisions and reports; encoder errors print addresses as text (#24).
 - 0.5.0: `define-record-type` (#15); the encoder refuses values that do not
   fit their field (#13); `answer-records` takes a type keyword, code or text,
   third value: CNAME chain too long (#14); `server-resolver`'s privacy
