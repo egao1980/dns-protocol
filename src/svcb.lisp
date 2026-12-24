@@ -349,7 +349,8 @@ What cannot be placed is left as given, for the encoder to refuse."
 (define-record-type svcb-record :svcb
   (priority :u16 :documentation "0: AliasMode; otherwise ServiceMode, lowest first.")
   (target :uncompressed-name :documentation "TargetName, no final dot (\".\" for the root).")
-  (params :svc-params :documentation "SvcParams: alist ((key . value) …) in key order.")
+  (params :svc-params :initform '()
+          :documentation "SvcParams: alist ((key . value) …) in key order; default none.")
   (:documentation "SVCB (RFC 9460). PARAMS keys are keywords (:MANDATORY :ALPN
 :NO-DEFAULT-ALPN :PORT :IPV4HINT :ECH :IPV6HINT :DOHPATH :OHTTP), codes for others."))
 
