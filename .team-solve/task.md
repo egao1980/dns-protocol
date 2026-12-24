@@ -1,15 +1,19 @@
 ---
 system: dns-protocol
 test-system: dns-protocol/tests
-brief: docs/brief-serve-stale.md
+brief: docs/brief-ddr.md
 ---
 
-Implement serve-stale for the answer cache (egao1980/dns-protocol#27, RFC 8767) in `src/`, exactly as `docs/brief-serve-stale.md` locks it:
+Discovery of designated resolvers (dns-protocol#8, RFC 9462) in dns-protocol 0.11.0.
 
-- `make-dns-cache` keys `:stale-window` (default 0, off) and `:stale-ttl` (default 30), with the readers `dns-cache-stale-window` and `dns-cache-stale-ttl`, plus the counter `dns-cache-stale-hits`.
-- The warning `dns-stale-answer`, with the readers `-name`, `-rr-type`, `-age` and `-cause`.
-- Stale entries are kept in `src/cache.lisp` and served from the `resolver-query :around` method after a qualifying failure.
-- Export the new symbols from `src/package.lisp`.
-- Bump the minor version (0.10.0, or the next one if main moved). Update the README (cache section) and add a changelog line.
+Implement what `docs/brief-ddr.md` specifies, in a new `src/ddr.lisp` (after
+`servers`): `discover-designated-resolvers`, the `dns-designation` classes and
+readers, `designation-url`, the generic `make-designated-resolver` with its
+`dns-designation-unsupported` method, `ddr-resolver` / `make-ddr-resolver`
+with TTL re-discovery and `dns-no-designation` / `use-plain-resolver`, and
+the two new rules in `*dns-privacy-policy*`. Export every symbol the brief
+lists. Bump the version to 0.11.0; README section.
 
-Done when `tests/` passes: the new `tests/stale-test.lisp` and every existing test. Do not edit `tests/`, this file or `docs/brief-serve-stale.md`.
+`tests/ddr-test.lisp` is the spec (30 failing cases at contract time; the
+other 113 pass and stay green). Do not define DoH / DoT methods here: they
+land in dns-backend-doh and dns-backend-dot.
