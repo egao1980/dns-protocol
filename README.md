@@ -164,7 +164,14 @@ When every server failed: `dns-no-nameservers` with each `(server . error)`.
 
 ## Changes
 
-- 0.4.1: needs `secrets-protocol` 0.4.0 (a `nil` backend means the OS CSPRNG).
+- 0.5.0: `define-record-type` (#15); the encoder refuses values that do not
+  fit their field (#13); `answer-records` takes a type keyword, code or text,
+  third value: CNAME chain too long (#14); `server-resolver`'s privacy
+  downgrades decided by `*dns-privacy-policy*`, with the decisions in the
+  conditions (#18); one table for header flags and sections (#20); A / AAAA
+  through ip-protocol 0.3.0's octets API (#17); needs `secrets-protocol` 0.4.0,
+  where a `nil` backend means the OS CSPRNG (#12). New dependencies:
+  `policy-protocol`, `logic-backend-datalog`.
 
 - 0.4.0: the search list goes on after NODATA; `random-message-id` draws from
   secrets-protocol's CSPRNG (new dependency `secrets-protocol` 0.2.0) instead
