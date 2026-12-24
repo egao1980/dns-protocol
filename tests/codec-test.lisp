@@ -87,3 +87,43 @@
                (find-if (lambda (line) (eql 0 (search "flags" line)))
                         (uiop:split-string (message-text back) :separator '(#\Newline)))))
     (ok (equalp m back))))
+
+;;; #15: a type stated once with DEFINE-RECORD-TYPE (a private-use code)
+(define-record-type test-uri-record 65280
+  (priority :u16)
+  (weight :u16)
+  (host :name :compress nil)
+  (address :ipv4)
+  (notes :strings))
+
+(define-record-type test-blob-record "TYPE65281"
+  (flag :u8)
+  (serial :u32 :accessor test-blob-number :initarg :number)
+  (address :ipv6)
+  (blob :octets))
+
+(deftest define-record-type-round-trip
+  (let* ((r (make-record 65280 "svc.example" :ttl 30 :priority 1 :weight 2
+                                             :host "Target.Example" :address "192.0.2.7"
+                                             :notes '("a b" "c")))
+         (b (make-record 65281 "svc.example" :flag 7 :number 70000
+                                             :address "2001:db8::5" :blob #(1 2 255)))
+         (m (make-dns-message :id 9 :answers (list r b)))
+         (answers (dns-message-answers (round-trip m)))
+         (back (first answers))
+         (bback (second answers)))
+    (ok (typep r 'test-uri-record))
+    (ok (typep back 'test-uri-record))
+    (ok (= 1 (test-uri-priority back)))
+    (ok (= 2 (test-uri-weight back)))
+    (ok (equal "Target.Example" (test-uri-host back)))
+    (ok (equal "192.0.2.7" (ip-protocol:ip-string (test-uri-address back))))
+    (ok (equalp (list (map 'vector #'char-code "a b") (map 'vector #'char-code "c"))
+                (test-uri-notes back)))
+    (ok (string= (record-text back)
+                 "svc.example. 30 IN TYPE65280 1 2 Target.Example. 192.0.2.7 \"a b\" \"c\""))
+    (ok (typep bback 'test-blob-record))
+    (ok (= 7 (test-blob-flag bback)))
+    (ok (= 70000 (test-blob-number bback)))
+    (ok (equalp #(1 2 255) (test-blob-blob bback)))
+    (ok (string= (rdata-text bback) "7 70000 2001:db8::5 0102ff"))))

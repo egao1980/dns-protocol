@@ -32,6 +32,18 @@ Names are strings without the final dot, in presentation form (`a\.b`,
 `srv-port`, `txt-data`, …). Types without a class here come back as
 `generic-record` with the raw `record-data`.
 
+A new type is one form *(0.5.0)*: its RDATA fields in wire order. It gets the
+class, the codec, `make-record`'s coercion and the presentation text.
+
+```lisp
+(dns-protocol:define-record-type naptr-like-record 65280
+  (order :u16) (preference :u16)
+  (replacement :name :compress nil))     ; accessors naptr-like-order, …
+```
+
+Field kinds: `:u8 :u16 :u32 :name :ipv4 :ipv6`, `:strings` (character-strings
+to the end) and `:octets` (the rest).
+
 `resolve` follows CNAMEs in the answer and applies the resolver's search list
 (`:search nil` turns it off).
 A candidate that exists with no records of the type (NODATA) does not end the

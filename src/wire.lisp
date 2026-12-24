@@ -82,6 +82,17 @@
 (defun %read-name (r)
   (labels-name (%read-labels r)))
 
+(defun %read-rest (r)
+  "The octets up to the reader's end."
+  (%octets r (- (%reader-end r) (%reader-pos r))))
+
+(defun %read-character-strings (r)
+  "One or more <character-string>s up to the reader's end."
+  (when (= (%reader-pos r) (%reader-end r))
+    (%bad r "no character-string in the RDATA"))
+  (loop while (< (%reader-pos r) (%reader-end r))
+        collect (%octets r (%u8 r))))
+
 ;;; --- writer -----------------------------------------------------------------------
 
 (defstruct (%writer (:constructor %make-writer ()))
@@ -116,73 +127,19 @@ ignoring ASCII case, as in BIND and dnspython)."
 (defgeneric %read-rdata (record reader length)
   (:documentation "Fill RECORD's data slots from READER (LENGTH octets)."))
 
-(defmethod %write-rdata ((r a-record) w)
-  (%w32 w (ip-protocol:ip-integer (record-address r))))
-(defmethod %read-rdata ((r a-record) rd length)
-  (unless (= length 4) (%bad rd "A RDATA of ~d octets" length))
-  (setf (record-address r) (make-instance 'ip-protocol:ipv4-address :value (%u32 rd))))
-
-(defmethod %write-rdata ((r aaaa-record) w)
-  (let ((v (ip-protocol:ip-integer (record-address r))))
-    (loop for i from 15 downto 0 do (%w8 w (ldb (byte 8 (* 8 i)) v)))))
-(defmethod %read-rdata ((r aaaa-record) rd length)
-  (unless (= length 16) (%bad rd "AAAA RDATA of ~d octets" length))
-  (setf (record-address r)
-        (make-instance 'ip-protocol:ipv6-address
-                       :value (loop with v = 0 repeat 16
-                                    do (setf v (logior (ash v 8) (%u8 rd)))
-                                    finally (return v)))))
-
-(defmethod %write-rdata ((r name-record) w)
-  (%write-name w (record-target r)))
-(defmethod %read-rdata ((r name-record) rd length)
-  (declare (ignore length))
-  (setf (record-target r) (%read-name rd)))
-
-(defmethod %write-rdata ((r mx-record) w)
-  (%w16 w (mx-preference r))
-  (%write-name w (mx-exchange r)))
-(defmethod %read-rdata ((r mx-record) rd length)
-  (declare (ignore length))
-  (setf (mx-preference r) (%u16 rd)
-        (mx-exchange r) (%read-name rd)))
-
-(defmethod %write-rdata ((r srv-record) w)
-  (%w16 w (srv-priority r)) (%w16 w (srv-weight r)) (%w16 w (srv-port r))
-  ;; RFC 2782: the target is not compressed
-  (%write-name w (srv-target r) :compress nil))
-(defmethod %read-rdata ((r srv-record) rd length)
-  (declare (ignore length))
-  (setf (srv-priority r) (%u16 rd) (srv-weight r) (%u16 rd) (srv-port r) (%u16 rd)
-        (srv-target r) (%read-name rd)))
-
-(defmethod %write-rdata ((r soa-record) w)
-  (%write-name w (soa-mname r))
-  (%write-name w (soa-rname r))
-  (dolist (f (list #'soa-serial #'soa-refresh #'soa-retry #'soa-expire #'soa-minimum))
-    (%w32 w (funcall f r))))
-(defmethod %read-rdata ((r soa-record) rd length)
-  (declare (ignore length))
-  (setf (soa-mname r) (%read-name rd) (soa-rname r) (%read-name rd)
-        (soa-serial r) (%u32 rd) (soa-refresh r) (%u32 rd) (soa-retry r) (%u32 rd)
-        (soa-expire r) (%u32 rd) (soa-minimum r) (%u32 rd)))
-
-(defmethod %write-rdata ((r txt-record) w)
-  (dolist (o (txt-data r))
-    (unless (< (length o) 256)
-      (error 'dns-syntax-error :message "TXT string longer than 255 octets"))
-    (%w8 w (length o))
-    (%wbytes w o)))
-(defmethod %read-rdata ((r txt-record) rd length)
-  (when (zerop length) (%bad rd "empty TXT RDATA"))
-  (setf (txt-data r)
-        (loop while (< (%reader-pos rd) (%reader-end rd))
-              collect (%octets rd (%u8 rd)))))
-
-(defmethod %write-rdata ((r generic-record) w)
-  (%wbytes w (record-data r)))
-(defmethod %read-rdata ((r generic-record) rd length)
-  (setf (record-data r) (%octets rd length)))
+(defmethod %write-rdata ((r dns-record) w)
+  (loop for (slot kind nil compress) in (%record-layout r)
+        do (funcall (%field-kind-write (%field-kind kind)) w (slot-value r slot)
+                    :compress compress)))
+(defmethod %read-rdata ((r dns-record) rd length)
+  (let* ((layout (%record-layout r))
+         (kinds (mapcar (lambda (f) (%field-kind (second f))) layout))
+         (sizes (mapcar #'%field-kind-size kinds)))
+    (when (and sizes (every #'identity sizes) (/= length (reduce #'+ sizes)))
+      (%bad rd "~a RDATA of ~d octets" (rr-type-text (record-type r)) length))
+    (loop for (slot) in layout
+          for kind in kinds
+          do (setf (slot-value r slot) (funcall (%field-kind-read kind) rd)))))
 
 ;;; --- records and messages ---------------------------------------------------------
 

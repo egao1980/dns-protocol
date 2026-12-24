@@ -13,89 +13,6 @@
         :documentation "Time to live in seconds."))
   (:documentation "A resource record."))
 
-(defclass a-record (dns-record)
-  ((address :initarg :address :accessor record-address
-            :documentation "An IP-PROTOCOL:IPV4-ADDRESS."))
-  (:default-initargs :rr-type :a))
-
-(defclass aaaa-record (dns-record)
-  ((address :initarg :address :accessor record-address
-            :documentation "An IP-PROTOCOL:IPV6-ADDRESS."))
-  (:default-initargs :rr-type :aaaa))
-
-(defclass name-record (dns-record)
-  ((target :initarg :target :accessor record-target
-           :documentation "The name the record points at."))
-  (:documentation "A record whose data is one name: NS, CNAME, PTR."))
-
-(defclass ns-record (name-record) () (:default-initargs :rr-type :ns))
-(defclass cname-record (name-record) () (:default-initargs :rr-type :cname))
-(defclass ptr-record (name-record) () (:default-initargs :rr-type :ptr))
-
-(defclass mx-record (dns-record)
-  ((preference :initarg :preference :accessor mx-preference)
-   (exchange :initarg :exchange :accessor mx-exchange))
-  (:default-initargs :rr-type :mx))
-
-(defclass txt-record (dns-record)
-  ((data :initarg :data :accessor txt-data
-         :documentation "List of character-strings, each an octet vector."))
-  (:default-initargs :rr-type :txt))
-
-(defclass srv-record (dns-record)
-  ((priority :initarg :priority :accessor srv-priority)
-   (weight :initarg :weight :accessor srv-weight)
-   (port :initarg :port :accessor srv-port)
-   (target :initarg :target :accessor srv-target))
-  (:default-initargs :rr-type :srv))
-
-(defclass soa-record (dns-record)
-  ((mname :initarg :mname :accessor soa-mname)
-   (rname :initarg :rname :accessor soa-rname)
-   (serial :initarg :serial :accessor soa-serial)
-   (refresh :initarg :refresh :accessor soa-refresh)
-   (retry :initarg :retry :accessor soa-retry)
-   (expire :initarg :expire :accessor soa-expire)
-   (minimum :initarg :minimum :accessor soa-minimum))
-  (:default-initargs :rr-type :soa))
-
-(defclass generic-record (dns-record)
-  ((data :initarg :data :accessor record-data
-         :documentation "Raw RDATA octets."))
-  (:documentation "A record of a type this library does not decode."))
-
-(defparameter *record-classes*
-  '((:a . a-record) (:aaaa . aaaa-record) (:ns . ns-record) (:cname . cname-record)
-    (:ptr . ptr-record) (:mx . mx-record) (:txt . txt-record) (:srv . srv-record)
-    (:soa . soa-record))
-  "Type keyword → record class. Types not listed decode as GENERIC-RECORD.")
-
-(defun record-class-for (type)
-  (or (cdr (assoc type *record-classes*)) 'generic-record))
-
-(defun make-record (type name &rest initargs &key (ttl 0) (class :in) &allow-other-keys)
-  "Make a record of TYPE (:A, :MX, …) owned by NAME. The other INITARGS are the
-type's slots: :ADDRESS (an IP address or its text), :TARGET, :PREFERENCE
-:EXCHANGE, :DATA (TXT: a list of strings or octet vectors; generic: octets),
-:PRIORITY :WEIGHT :PORT :TARGET, :MNAME :RNAME :SERIAL :REFRESH :RETRY :EXPIRE :MINIMUM."
-  (let* ((type (rr-type-keyword (rr-type-code type)))
-         (initargs (loop for (k v) on initargs by #'cddr
-                         unless (member k '(:ttl :class))
-                           append (list k (%coerce-initarg type k v)))))
-    (apply #'make-instance (record-class-for type)
-           :name (normalize-name name) :rr-type type :ttl ttl
-           :rr-class (rr-class-keyword (rr-class-code class))
-           initargs)))
-
-(defun %coerce-initarg (type key value)
-  (case key
-    (:address (if (stringp value) (ip-protocol:parse-ip value) value))
-    ((:target :exchange :mname :rname) (normalize-name value))
-    (:data (if (eq type :txt)
-               (mapcar #'%to-octets value)
-               (%to-octets value)))
-    (t value)))
-
 (defun %to-octets (x)
   (etypecase x
     (string (map 'octets (lambda (c)
@@ -105,6 +22,215 @@ type's slots: :ADDRESS (an IP address or its text), :TARGET, :PREFERENCE
                                         :message (format nil "character ~s is not one octet" c)))))
                  x))
     (vector (coerce x 'octets))))
+
+(defun %quote-string (octets stream)
+  (write-char #\" stream)
+  (loop for b across octets
+        do (cond ((or (= b 34) (= b 92)) (write-char #\\ stream) (write-char (code-char b) stream))
+                 ((<= #x20 b #x7e) (write-char (code-char b) stream))
+                 (t (format stream "\\~3,'0d" b))))
+  (write-char #\" stream))
+
+;;; Field kinds: how one RDATA field is read, written, printed and coerced
+;;; from a MAKE-RECORD argument. READ takes the reader (bounded to the RDATA),
+;;; WRITE the writer, the value and :COMPRESS. SIZE is the fixed wire size or NIL.
+(defstruct (%field-kind (:constructor %make-field-kind (name size read write text coerce)))
+  name size read write text coerce)
+
+(defvar *field-kinds* (make-hash-table :test 'eq))
+
+(defmacro %define-field-kind (name &key size read write text (coerce '#'identity))
+  `(setf (gethash ,name *field-kinds*)
+         (%make-field-kind ,name ,size ,read ,write ,text ,coerce)))
+
+(defun %field-kind (kind)
+  (or (gethash kind *field-kinds*)
+      (error 'dns-syntax-error :message (format nil "unknown RDATA field kind ~s" kind))))
+
+(%define-field-kind :u8
+                    :size 1
+                    :read (lambda (rd) (%u8 rd))
+                    :write (lambda (w v &key compress) (declare (ignore compress)) (%w8 w v))
+                    :text (lambda (v) (format nil "~d" v)))
+
+(%define-field-kind :u16
+                    :size 2
+                    :read (lambda (rd) (%u16 rd))
+                    :write (lambda (w v &key compress) (declare (ignore compress)) (%w16 w v))
+                    :text (lambda (v) (format nil "~d" v)))
+
+(%define-field-kind :u32
+                    :size 4
+                    :read (lambda (rd) (%u32 rd))
+                    :write (lambda (w v &key compress) (declare (ignore compress)) (%w32 w v))
+                    :text (lambda (v) (format nil "~d" v)))
+
+(%define-field-kind :name
+                    :read (lambda (rd) (%read-name rd))
+                    :write (lambda (w v &key (compress t)) (%write-name w v :compress compress))
+                    :text #'name-text
+                    :coerce #'normalize-name)
+
+(%define-field-kind :ipv4
+                    :size 4
+                    :read (lambda (rd) (make-instance 'ip-protocol:ipv4-address :value (%u32 rd)))
+                    :write (lambda (w v &key compress)
+                             (declare (ignore compress))
+                             (%w32 w (ip-protocol:ip-integer v)))
+                    :text #'ip-protocol:ip-string
+                    :coerce (lambda (v) (if (stringp v) (ip-protocol:parse-ip v) v)))
+
+(%define-field-kind :ipv6
+                    :size 16
+                    :read (lambda (rd)
+                            (make-instance 'ip-protocol:ipv6-address
+                                           :value (loop with v = 0 repeat 16
+                                                        do (setf v (logior (ash v 8) (%u8 rd)))
+                                                        finally (return v))))
+                    :write (lambda (w v &key compress)
+                             (declare (ignore compress))
+                             (let ((n (ip-protocol:ip-integer v)))
+                               (loop for i from 15 downto 0 do (%w8 w (ldb (byte 8 (* 8 i)) n)))))
+                    :text #'ip-protocol:ip-string
+                    :coerce (lambda (v) (if (stringp v) (ip-protocol:parse-ip v) v)))
+
+(%define-field-kind :strings
+                    ;; one or more <character-string>s up to the end of the RDATA
+                    :read (lambda (rd) (%read-character-strings rd))
+                    :write (lambda (w v &key compress)
+                             (declare (ignore compress))
+                             (dolist (o v)
+                               (unless (< (length o) 256)
+                                 (error 'dns-syntax-error :message "character-string longer than 255 octets"))
+                               (%w8 w (length o))
+                               (%wbytes w o)))
+                    :text (lambda (v)
+                            (with-output-to-string (s)
+                              (loop for (o . more) on v
+                                    do (%quote-string o s)
+                                       (when more (write-char #\Space s)))))
+                    :coerce (lambda (v) (mapcar #'%to-octets v)))
+
+(%define-field-kind :octets
+                    ;; the rest of the RDATA
+                    :read (lambda (rd) (%read-rest rd))
+                    :write (lambda (w v &key compress) (declare (ignore compress)) (%wbytes w v))
+                    :text (lambda (v) (format nil "~(~{~2,'0x~}~)" (coerce v 'list)))
+                    :coerce #'%to-octets)
+
+;;; Record types. A layout is the list of (slot kind initarg compress) in
+;;; RDATA order, the superclass's fields first.
+(defvar *record-layouts* (make-hash-table :test 'eq))
+
+(defvar *record-classes* '()
+  "Type keyword (or code) → record class. Types not listed decode as GENERIC-RECORD.")
+
+(defun %register-record-type (class type superclass fields)
+  (dolist (f fields) (%field-kind (second f)))
+  (setf (gethash class *record-layouts*)
+        (append (gethash superclass *record-layouts*) fields))
+  (when type
+    (let ((type (rr-type-keyword (rr-type-code type))))
+      (setf *record-classes*
+            (acons type class (remove type *record-classes* :key #'car)))))
+  class)
+
+(defun %record-layout (record)
+  (values (gethash (class-name (class-of record)) *record-layouts*)))
+
+(defmacro define-record-type (name type &body specs)
+  "Define record class NAME for TYPE (keyword, code or text; NIL for a class
+other record types build on) from its RDATA layout, in wire order. Each spec is
+(SLOT KIND &key ACCESSOR INITARG COMPRESS DOCUMENTATION); KIND is one of :U8
+:U16 :U32 :NAME :IPV4 :IPV6 :STRINGS (character-strings to the end) :OCTETS
+(the rest of the RDATA). ACCESSOR defaults to NAME without -RECORD, a hyphen
+and SLOT (SRV-RECORD's PORT: SRV-PORT); INITARG to SLOT's keyword; COMPRESS
+(names only, default T) to compressing the name. Options: (:SUPERCLASS class),
+(:DOCUMENTATION text). The class gets the codec, MAKE-RECORD's coercion and the
+presentation text; specialize RDATA-TEXT for a different text."
+  (let* ((options (remove-if-not (lambda (s) (keywordp (first s))) specs))
+         (fields (remove-if (lambda (s) (keywordp (first s))) specs))
+         (superclass (or (second (assoc :superclass options)) 'dns-record))
+         (doc (second (assoc :documentation options)))
+         (stem (let ((n (symbol-name name)))
+                 (if (and (> (length n) 7) (string= "-RECORD" n :start2 (- (length n) 7)))
+                     (subseq n 0 (- (length n) 7))
+                     n))))
+    (flet ((initarg (slot plist)
+             (or (getf plist :initarg) (intern (symbol-name slot) :keyword))))
+      `(progn
+         (defclass ,name (,superclass)
+           ,(loop for (slot nil . plist) in fields
+                  collect `(,slot :initarg ,(initarg slot plist)
+                            :accessor ,(or (getf plist :accessor)
+                                           (intern (format nil "~a-~a" stem slot)
+                                                   (symbol-package name)))
+                            ,@(when (getf plist :documentation)
+                                `(:documentation ,(getf plist :documentation)))))
+           ,@(when type `((:default-initargs :rr-type (rr-type-keyword (rr-type-code ,type)))))
+           ,@(when doc `((:documentation ,doc))))
+         (%register-record-type
+          ',name ,type ',superclass
+          ',(loop for (slot kind . plist) in fields
+                  collect (list slot kind (initarg slot plist) (getf plist :compress t))))))))
+
+(define-record-type a-record :a
+  (address :ipv4 :accessor record-address :documentation "An IP-PROTOCOL:IPV4-ADDRESS."))
+
+(define-record-type aaaa-record :aaaa
+  (address :ipv6 :accessor record-address :documentation "An IP-PROTOCOL:IPV6-ADDRESS."))
+
+(define-record-type name-record nil
+  (target :name :accessor record-target :documentation "The name the record points at.")
+  (:documentation "A record whose data is one name: NS, CNAME, PTR."))
+
+(define-record-type ns-record :ns (:superclass name-record))
+(define-record-type cname-record :cname (:superclass name-record))
+(define-record-type ptr-record :ptr (:superclass name-record))
+
+(define-record-type mx-record :mx
+  (preference :u16)
+  (exchange :name))
+
+(define-record-type txt-record :txt
+  (data :strings :documentation "List of character-strings, each an octet vector."))
+
+(define-record-type srv-record :srv
+  (priority :u16) (weight :u16) (port :u16)
+  ;; RFC 2782: the target is not compressed
+  (target :name :compress nil))
+
+(define-record-type soa-record :soa
+  (mname :name) (rname :name)
+  (serial :u32) (refresh :u32) (retry :u32) (expire :u32) (minimum :u32))
+
+(define-record-type generic-record nil
+  (data :octets :accessor record-data :documentation "Raw RDATA octets.")
+  (:documentation "A record of a type this library does not decode."))
+
+(defun record-class-for (type)
+  (or (cdr (assoc type *record-classes*)) 'generic-record))
+
+(defun make-record (type name &rest initargs &key (ttl 0) (class :in) &allow-other-keys)
+  "Make a record of TYPE (:A, :MX, …) owned by NAME. The other INITARGS are the
+type's fields: :ADDRESS (an IP address or its text), :TARGET, :PREFERENCE
+:EXCHANGE, :DATA (TXT: a list of strings or octet vectors; generic: octets),
+:PRIORITY :WEIGHT :PORT :TARGET, :MNAME :RNAME :SERIAL :REFRESH :RETRY :EXPIRE :MINIMUM."
+  (let* ((type (rr-type-keyword (rr-type-code type)))
+         (class-name (record-class-for type))
+         (layout (gethash class-name *record-layouts*))
+         (initargs (loop for (k v) on initargs by #'cddr
+                         for field = (find k layout :key #'third)
+                         unless (member k '(:ttl :class))
+                           append (list k (if field
+                                              (funcall (%field-kind-coerce
+                                                        (%field-kind (second field)))
+                                                       v)
+                                              v)))))
+    (apply #'make-instance class-name
+           :name (normalize-name name) :rr-type type :ttl ttl
+           :rr-class (rr-class-keyword (rr-class-code class))
+           initargs)))
 
 (defun txt-strings (record)
   "TXT-RECORD's character-strings as Lisp strings, one character per octet
@@ -120,32 +246,10 @@ type's slots: :ADDRESS (an IP address or its text), :TARGET, :PREFERENCE
 (defgeneric rdata-text (record)
   (:documentation "RECORD's data in presentation form."))
 
-(defmethod rdata-text ((r a-record)) (ip-protocol:ip-string (record-address r)))
-(defmethod rdata-text ((r aaaa-record)) (ip-protocol:ip-string (record-address r)))
-(defmethod rdata-text ((r name-record)) (name-text (record-target r)))
-(defmethod rdata-text ((r mx-record))
-  (format nil "~d ~a" (mx-preference r) (name-text (mx-exchange r))))
-(defmethod rdata-text ((r srv-record))
-  (format nil "~d ~d ~d ~a" (srv-priority r) (srv-weight r) (srv-port r)
-          (name-text (srv-target r))))
-(defmethod rdata-text ((r soa-record))
-  (format nil "~a ~a ~d ~d ~d ~d ~d" (name-text (soa-mname r)) (name-text (soa-rname r))
-          (soa-serial r) (soa-refresh r) (soa-retry r) (soa-expire r) (soa-minimum r)))
-
-(defun %quote-string (octets stream)
-  (write-char #\" stream)
-  (loop for b across octets
-        do (cond ((or (= b 34) (= b 92)) (write-char #\\ stream) (write-char (code-char b) stream))
-                 ((<= #x20 b #x7e) (write-char (code-char b) stream))
-                 (t (format stream "\\~3,'0d" b))))
-  (write-char #\" stream))
-
-(defmethod rdata-text ((r txt-record))
-  (with-output-to-string (s)
-    (loop for (o . more) on (txt-data r)
-          do (%quote-string o s)
-             (when more (write-char #\Space s)))))
-
+(defmethod rdata-text ((r dns-record))
+  (format nil "~{~a~^ ~}"
+          (loop for (slot kind) in (%record-layout r)
+                collect (funcall (%field-kind-text (%field-kind kind)) (slot-value r slot)))))
 (defmethod rdata-text ((r generic-record))
   (let ((d (record-data r)))
     (with-output-to-string (s)
