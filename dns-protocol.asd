@@ -22,7 +22,7 @@
 ;;; Cross-check with Python's dnspython through uv. Skips without uv on a
 ;;; dev machine.
 (defsystem "dns-protocol/parity"
-  :depends-on ("dns-protocol" "rove" "process-protocol" "process-backend-uiop")
+  :depends-on ("dns-protocol" (:version "rove" "0.15.1") "process-protocol" "process-backend-uiop")
   :pathname "parity"
   :serial t
   :components ((:file "package")
@@ -31,7 +31,8 @@
                (:file "runner")))
 
 (defsystem "dns-protocol/tests"
-  :depends-on ("dns-protocol" "dns-protocol/parity" "rove"
+  :depends-on ("dns-protocol" "dns-protocol/parity" (:version "rove" "0.15.1")
+               (:version "rove-fixtures" "0.1.2")
                ;; a secrets backend: MAKE-QUERY's ids come from secrets-protocol
                (:version "crypto-backend-ironclad" "0.6.0"))
   :pathname "tests"
