@@ -5,7 +5,9 @@
 ;;;; conditions the same way for every backend.
 
 (defclass dns-resolver ()
-  ()
+  ((cache :initarg :cache :initform nil :accessor resolver-cache
+          :documentation "NIL, or the DNS-CACHE answers are kept in (T at
+initialization: a fresh one)."))
   (:documentation "Base class of resolver backends."))
 
 (defvar *dns-resolver* nil

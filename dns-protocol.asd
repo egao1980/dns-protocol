@@ -1,11 +1,11 @@
 (defsystem "dns-protocol"
-  :version "0.6.0"
+  :version "0.7.0"
   :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA), strict wire codec, resolver protocol, conditions"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "ip-protocol" "0.3.0") (:version "secrets-protocol" "0.4.0")
                ;; the privacy policy of SERVER-RESOLVER, on the default Datalog backend
-               (:version "policy-protocol" "0.6.1") (:version "logic-backend-datalog" "0.8.1"))
+               (:version "policy-protocol" "0.6.1") (:version "logic-backend-datalog" "0.8.1") (:version "concurrency-protocol" "0.2.0"))
   :serial t
   :pathname "src"
   :components ((:file "package")
@@ -16,6 +16,7 @@
                (:file "message")
                (:file "wire")
                (:file "protocol")
+               (:file "cache")
                (:file "servers"))
   :in-order-to ((test-op (test-op "dns-protocol/tests"))))
 
@@ -34,7 +35,8 @@
   :depends-on ("dns-protocol" "dns-protocol/parity" (:version "rove" "0.15.1")
                (:version "rove-fixtures" "0.1.2")
                ;; a secrets backend: MAKE-QUERY's ids come from secrets-protocol
-               (:version "crypto-backend-ironclad" "0.6.0"))
+               (:version "crypto-backend-ironclad" "0.6.0")
+               (:version "concurrency-protocol" "0.2.0"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -45,6 +47,7 @@
                (:file "malformed-test")
                (:file "resolve-test")
                (:file "servers-test")
+               (:file "cache-test")
                (:file "parity-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
