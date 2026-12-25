@@ -233,6 +233,26 @@ Default `:cache nil`: no cache. `(setf resolver-cache)` turns it on or off.
   miss; `dns-cache-stale-hits` counts stale answers served. Serving does not
   refresh the entry; a fresh cacheable answer replaces it.
 
+### Lowering one answer's lifetime *(0.12.0)*
+
+A backend that knows more about an answer (DoH `cache-control: max-age`,
+RFC 8484 §5.1) lowers its lifetime with a method on
+`resolver-response-lifetime`:
+
+```lisp
+(defmethod dns-protocol:resolver-response-lifetime ((r my-resolver) query response lifetime)
+  (let ((max-age (max-age-of response)))          ; what the backend learnt
+    (if max-age (min max-age lifetime) lifetime)))
+```
+
+- Called by the cache once per answer its rule would keep, before the
+  store, with the query, the response the backend returned and the rule's
+  lifetime. Not on a hit, without a cache, or for a stale answer.
+- Lower only: the cache keeps min(result, LIFETIME). That lifetime drives
+  expiry, the TTLs of a hit and the start of the stale window.
+- NIL or an integer of 0 or less: not stored (the caller still gets the
+  answer; an entry already there stays). Anything else: `type-error`.
+
 ## Designated resolvers (DDR) *(0.11.0)*
 
 RFC 9462: ask the plain resolver, known by IP, for `_dns.resolver.arpa`
@@ -296,6 +316,8 @@ resolvers.
 
 ## Changes
 
+- 0.12.0: `resolver-response-lifetime`, a backend lowers one answer's cache
+  lifetime (#36).
 - 0.11.1: a MAKER that queries its own `ddr-resolver` signals
   `concurrency-protocol:lock-already-owned` (documented as a deadlock) (#40).
 - 0.11.0: discovery of designated resolvers, RFC 9462
