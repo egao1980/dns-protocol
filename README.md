@@ -43,9 +43,17 @@ class, the codec, `make-record`'s coercion and the presentation text.
 ```
 
 Field kinds: `:u8 :u16 :u32 :name :ipv4 :ipv6`, `:strings` (character-strings
-to the end), `:octets` (the rest), `:uncompressed-name` (never compressed, a
-compression pointer refused when reading) and `:svc-params` (SVCB SvcParams to
-the end) *(0.8.0)*.
+to the end), `:string-rest` (one character-string to the end, no length octet:
+URI's target, CAA's value) *(0.14.0)*, `:octets` (the rest),
+`:uncompressed-name` (never compressed, a compression pointer refused when
+reading) and `:svc-params` (SVCB SvcParams to the end) *(0.8.0)*.
+
+```lisp
+(dns-protocol:define-record-type uri-record 256     ; URI, RFC 7553
+  (priority :u16) (weight :u16) (target :string-rest))
+(dns-protocol:parse-record-text "_http._tcp.example. 60 IN TYPE256 10 1 \"https://x/\"")
+;; → #<URI-RECORD _http._tcp.example. 60 IN TYPE256 10 1 "https://x/">, uri-target = octets
+```
 
 ### SVCB and HTTPS *(0.8.0)*
 
@@ -94,7 +102,8 @@ types from `define-record-type` (each field kind reads its own text back).
 ```
 
 - Text is one line: words split by blanks, quoted or bare character-strings
-  (`\"`, `\\`, `\X`, `\DDD`), hex for `:octets`, SvcParams as RFC 9460
+  (`\"`, `\\`, `\X`, `\DDD`; `:string-rest` takes exactly one, no 255-octet
+  limit), hex for `:octets`, SvcParams as RFC 9460
   Appendix A writes them (any order, any case, `keyNNNN`). No parentheses,
   `;` comments, `$ORIGIN`, `@` or TTL units; every name is absolute, the
   final dot optional.
@@ -345,6 +354,8 @@ resolvers.
 
 ## Changes
 
+- 0.14.0: `define-record-type` field kind `:string-rest`, one character-string
+  to the end of the RDATA with text both ways (#44).
 - 0.13.0: records from presentation text or RDATA octets: `make-record`
   `:text` and `:rdata`, `parse-record-text` (#37).
 - 0.12.0: `resolver-response-lifetime`, a backend lowers one answer's cache
