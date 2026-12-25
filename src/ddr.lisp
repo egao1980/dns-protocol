@@ -217,19 +217,21 @@ ADDRESS not an IP: IP-PROTOCOL:IP-PARSE-ERROR; PRIVACY not :STRICT or
                 :documentation "Discoveries run so far."))
   (:documentation "Sends every query to the designated resolver its plain resolver
 names (RFC 9462); discovers on the first query and again once the SVCB TTL is
-used up. The lock is not recursive: a MAKER that queries this resolver
-deadlocks."))
+used up. The lock is not recursive: a MAKER that queries this resolver from its
+own thread gets CONCURRENCY-PROTOCOL:LOCK-ALREADY-OWNED (the lock is released
+and nothing is stored); one that waits on another thread querying it deadlocks."))
 
 (defun make-ddr-resolver (resolver address &key (privacy :strict) clock
-                                              (maker #'make-designated-resolver) initargs)
+                                             (maker #'make-designated-resolver) initargs)
   "A DDR-RESOLVER that discovers designated resolvers through RESOLVER (the plain
 resolver, at ADDRESS) and builds the first designation MAKER accepts, called as
 (apply maker designation :privacy privacy initargs). A MAKER that signals
 DNS-DESIGNATION-UNSUPPORTED is passed over; other conditions are signalled. No
 usable designation: the query signals DNS-NO-DESIGNATION, restart
 USE-PLAIN-RESOLVER. CLOCK: a function of no arguments → seconds; default
-monotonic. The resolver's lock is not recursive: a MAKER that queries the same
-DDR-RESOLVER deadlocks."
+monotonic. MAKER runs under the resolver's lock, which is not recursive: a MAKER
+that queries the same DDR-RESOLVER signals CONCURRENCY-PROTOCOL:LOCK-ALREADY-OWNED
+(query the plain resolver instead)."
   (check-type privacy (member :strict :opportunistic))
   (check-type clock (or null function symbol))
   (make-instance 'ddr-resolver :plain resolver :address (%coerce-ip address)

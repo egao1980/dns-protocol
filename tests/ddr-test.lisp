@@ -335,6 +335,24 @@
                                         (error 'dns-tls-error :message "no TLS context")))))
     (ok (signals (answer-ip r) 'dns-tls-error))))
 
+(deftest ddr-resolver-reentrant-maker
+  ;; #40: a MAKER that queries the same DDR-RESOLVER gets an error, never a hang,
+  ;; and the resolver still works afterwards.
+  (let* ((*now* 0) (*made* '()) (r nil) (reenter t)
+         (*ddr-answer* (list (%doh-record)))
+         (plain (make-instance 'ddr-plain-resolver)))
+    (setf r (make-ddr-resolver plain "8.8.8.8" :clock #'test-clock
+                                               :maker (lambda (d &rest keys)
+                                                        (when reenter (answer-ip r))
+                                                        (apply #'stub-maker d keys))))
+    (ok (signals (answer-ip r) 'concurrency-protocol:lock-already-owned)
+        "re-entry from the MAKER signals")
+    (ok (null (ddr-resolver-designation r)) "nothing stored")
+    (ok (null *made*))
+    (setf reenter nil)
+    (ok (equal "192.0.2.99" (answer-ip r)) "the lock was released")
+    (ok (= 2 (ddr-resolver-discoveries r)))))
+
 (deftest-parametrize ddr-resolver-no-designation
     ((answer)
      (:nodata)
