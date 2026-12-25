@@ -261,11 +261,34 @@ NIL when the codec refuses it."
     (unless (eq last (slot-value cache 'ring))
       (%remove cache last))))
 
-(defun %cache-store (cache key response &optional warnings)
+(defgeneric resolver-response-lifetime (resolver query response lifetime)
+  (:documentation "Seconds RESOLVER's cache may keep RESPONSE, the DNS-MESSAGE returned for
+QUERY, or NIL. LIFETIME is the cache rule's (a positive integer). Called by the
+cache once per response the rule would keep, before the store; never on a hit,
+without a cache or for a stale answer. Lower only: the cache keeps
+(min result LIFETIME). NIL or an integer <= 0: not stored, an entry already
+there is left alone. Anything else: TYPE-ERROR, nothing stored. Do not modify
+RESPONSE. The default returns LIFETIME."))
+
+(defmethod resolver-response-lifetime ((r dns-resolver) query response lifetime)
+  (declare (ignore query response))
+  lifetime)
+
+(defun %kept-lifetime (resolver cache query response)
+  "Seconds to keep RESPONSE: the rule's lifetime, lowered by RESOLVER-RESPONSE-LIFETIME. NIL: no store."
   (let ((lifetime (%cache-lifetime cache response)))
+    (when lifetime                      ; rule keeps it out: hook not called
+      (let ((v (resolver-response-lifetime resolver query response lifetime)))
+        (cond ((null v) nil)
+              ((integerp v) (and (plusp v) (min v lifetime)))
+              (t (error 'type-error :datum v :expected-type '(or null integer))))))))
+
+(defun %cache-store (resolver cache key query response &optional warnings)
+  ;; rule and hook first: no lock held, no entry touched yet
+  (let* ((now (%now cache))
+         (lifetime (%kept-lifetime resolver cache query response)))
     (when lifetime
-      (let ((octets (%storable-octets response))
-            (now (%now cache)))
+      (let ((octets (%storable-octets response)))
         (when octets
           (%with-cache-lock (cache)
             (with-slots (table ring max-entries) cache
@@ -344,7 +367,7 @@ DO and CD bits. → number removed."
                                              (call-next-method)))) ; no lock held here
                             (when (and stale (eq (dns-message-rcode response) :servfail))
                               (serve (%servfail-cause response message)))
-                            (%cache-store cache key response (reverse seen))
+                            (%cache-store r cache key message response (reverse seen))
                             response)))
                     (when cause                 ; after the unwind: no handler of ours
                       (%warn-stale stale age message cause))
