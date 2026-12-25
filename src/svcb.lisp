@@ -18,27 +18,31 @@
            (declare (ignore compress))
            (%write-name w v :compress nil))
   :text #'name-text
+  :parse
+  (lambda (s) (%scan-name s "a name"))
   :coerce (lambda (v) (if (stringp v) (%root-dot (normalize-name v)) v))
   :valid #'stringp
   :what "a name")
 
 ;;; --- SvcParam keys ----------------------------------------------------------
 
-(defstruct (%svc-entry (:constructor %make-svc-entry (keyword code read write text coerce valid)))
+(defstruct (%svc-entry (:constructor %make-svc-entry
+                                     (keyword code read write text parse coerce valid)))
   keyword code
   read     ; (reader length) -> value; the reader's end is the value's end
   write    ; (writer value): the value's octets
   text     ; value -> octets before presentation escaping, NIL for a bare key
+  parse    ; (key octets) -> value before COERCE, the inverse of TEXT; octets NIL: bare key
   coerce   ; MAKE-RECORD input -> value; input it cannot convert is returned
   valid)   ; value -> true when the encoder may write it
 
 (defvar *svc-keys* '()
   "Known SvcParam keys, by code.")
 
-(defun %define-svc-key (keyword code &key read write text (coerce #'identity) valid)
+(defun %define-svc-key (keyword code &key read write text parse (coerce #'identity) valid)
   (setf *svc-keys*
         (merge 'list (remove code *svc-keys* :key #'%svc-entry-code)
-               (list (%make-svc-entry keyword code read write text coerce valid))
+               (list (%make-svc-entry keyword code read write text parse coerce valid))
                #'< :key #'%svc-entry-code))
   keyword)
 
@@ -93,6 +97,83 @@ it names no key."
 (defun %strictly-increasing-p (codes)
   (loop for (a b) on codes while b always (< a b)))
 
+;;; Presentation values in (RFC 9460 Appendix A), after character-string unescaping.
+
+(defun %svc-fail (key fmt &rest args)
+  (error 'dns-syntax-error
+         :message (%text "~a SvcParam: ~?" (%svc-key-text key) fmt args)))
+
+(defun %svc-value-string (key octets)
+  "OCTETS of KEY's value as a string, one character per octet; refused when KEY came bare."
+  (unless octets (%svc-fail key "needs a value"))
+  (map 'string #'code-char octets))
+
+(defun %split-commas (string)
+  (loop for start = 0 then (1+ end)
+        for end = (position #\, string :start start)
+        collect (subseq string start end)
+        while end))
+
+(defun %split-alpn (key string)
+  "Ids split at commas; inside an id \\, and \\\\ stand for a comma and a backslash."
+  (let ((ids '())
+        (id (make-string-output-stream))
+        (i 0))
+    (loop while (< i (length string))
+          do (let ((c (char string i)))
+               (cond ((char= c #\\)
+                      (let ((next (and (< (1+ i) (length string)) (char string (1+ i)))))
+                        (unless (member next '(#\, #\\))
+                          (%svc-fail key "\\ escapes only a comma or a backslash"))
+                        (write-char next id)
+                        (incf i 2)))
+                     ((char= c #\,)
+                      (push (get-output-stream-string id) ids)
+                      (incf i))
+                     (t (write-char c id)
+                        (incf i)))))
+    (push (get-output-stream-string id) ids)
+    (nreverse ids)))
+
+(defun %parse-mandatory (key o)
+  (mapcar (lambda (text)
+            (or (%svc-key-name text) (%svc-fail key "~s names no key" text)))
+          (%split-commas (%svc-value-string key o))))
+
+(defun %parse-alpn (key o) (%split-alpn key (%svc-value-string key o)))
+
+(defun %parse-flag (key o)
+  (when o (%svc-fail key "takes no value"))
+  t)
+
+(defun %parse-port (key o)
+  (let ((w (%svc-value-string key o)))
+    (unless (and (plusp (length w)) (every (lambda (c) (char<= #\0 c #\9)) w))
+      (%svc-fail key "~s is not a decimal number" w))
+    (parse-integer w)))
+
+(defun %parse-hints (key o)
+  ;; address texts: the key's COERCE parses them
+  (%split-commas (%svc-value-string key o)))
+
+(defun %parse-ech (key o)
+  (let ((w (%svc-value-string key o)))
+    (handler-case (coerce (encoding-protocol:decode w :encoding :base64) 'octets)
+      (encoding-protocol:encoding-error (c)
+        (error 'dns-syntax-error :cause c
+                                 :message (%text "ech SvcParam: ~s is not base64" w))))))
+
+(defun %parse-dohpath (key o)
+  (unless o (%svc-fail key "needs a value"))
+  (handler-case (encoding-protocol:decode-utf-8-strict o)
+    (encoding-protocol:encoding-error (c)
+      (error 'dns-syntax-error :cause c :message "dohpath SvcParam is not UTF-8"))))
+
+(defun %parse-generic (key o)
+  ;; a bare key: the empty value
+  (declare (ignore key))
+  (or o (make-array 0 :element-type '(unsigned-byte 8))))
+
 ;;; Value shapes, by key.
 
 (%define-svc-key :mandatory 0
@@ -110,6 +191,8 @@ it names no key."
                           (%svc-key-name code))))
   :write (lambda (w v) (dolist (key v) (%w16 w (%svc-key-code key))))
   :text (lambda (v) (%join-octets (mapcar #'%svc-key-text v)))
+  :parse
+  #'%parse-mandatory
   :coerce (lambda (v)
             (if (%proper-list-p v)
                 (let ((keys (mapcar (lambda (k) (or (%svc-key-name k) k)) v)))
@@ -145,6 +228,8 @@ it names no key."
                               (vector-push-extend b out))
                      (when more (vector-push-extend 44 out)))
             out))
+  :parse
+  #'%parse-alpn
   :coerce (lambda (v)
             (if (%proper-list-p v)
                 (mapcar (lambda (id) (if (%octet-vector-p id) (map 'string #'code-char id) id)) v)
@@ -162,6 +247,8 @@ it names no key."
            :read (lambda (rd length) (declare (ignore rd length)) t)
            :write (lambda (w v) (declare (ignore w v)))
            :text (constantly nil)
+           :parse
+           #'%parse-flag
            :coerce (lambda (v) (if (null v) t v))
            :valid (lambda (v) (eq v t)))))
   (flag :no-default-alpn 2)
@@ -171,6 +258,8 @@ it names no key."
   :read (lambda (rd length) (declare (ignore length)) (%u16 rd))
   :write (lambda (w v) (%w16 w v))
   :text (lambda (v) (%to-octets (princ-to-string v)))
+  :parse
+  #'%parse-port
   :valid (lambda (v) (typep v 'u16)))
 
 (flet ((hint (keyword code size type)
@@ -181,6 +270,8 @@ it names no key."
                          while (< (%reader-pos rd) (%reader-end rd))))
            :write (lambda (w v) (dolist (a v) (%wbytes w (ip-protocol:ip-octets a))))
            :text (lambda (v) (%join-octets (mapcar #'ip-protocol:ip-string v)))
+           :parse
+           #'%parse-hints
            :coerce (lambda (v)
                      (if (%proper-list-p v)
                          (mapcar (lambda (a)
@@ -215,6 +306,8 @@ it names no key."
             o))
   :write (lambda (w v) (%wbytes w v))
   :text (lambda (v) (%to-octets (encoding-protocol:encode v :encoding :base64)))
+  :parse
+  #'%parse-ech
   :coerce (lambda (v) (if (%octet-vector-p v) (coerce v 'octets) v))
   :valid (lambda (v) (and (typep v 'octets) (%ech-config-list-p v))))
 
@@ -228,6 +321,8 @@ it names no key."
                                          :message "dohpath SvcParam is not UTF-8")))))
   :write (lambda (w v) (%wbytes w (coerce (encoding-protocol:encode-utf-8 v) 'octets)))
   :text (lambda (v) (encoding-protocol:encode-utf-8 v))
+  :parse
+  #'%parse-dohpath
   :valid #'stringp)
 
 (setf *generic-svc-entry*
@@ -236,6 +331,7 @@ it names no key."
                        (lambda (w v) (%wbytes w v))
                        ;; an empty value prints as a bare key, as in dnspython
                        (lambda (v) (and (plusp (length v)) v))
+                       #'%parse-generic
                        (lambda (v)
                          (cond ((stringp v) (%to-octets v))
                                ((%octet-vector-p v) (coerce v 'octets))
@@ -332,6 +428,43 @@ What cannot be placed is left as given, for the encoder to refuse."
                                   (%quote-string octets s))
                                 (%svc-key-text key))))))
 
+(defun %scan-svc-param (s seen)
+  "One key or key=value word → (values key value-before-coerce). A key in SEEN is refused."
+  (let* ((text (%scanner-text s))
+         (start (%scanner-pos s))
+         (end (or (position-if-not (lambda (c)
+                                     (or (char<= #\a c #\z) (char<= #\A c #\Z)
+                                         (char<= #\0 c #\9) (char= c #\-)))
+                                   text :start start)
+                  (length text)))
+         (name (subseq text start end))
+         (key (%svc-key-name name)))
+    (unless key
+      (%scan-fail s "~s is not a SvcParam key"
+                  (subseq text start (or (position-if #'%blank-p text :start start) (length text)))))
+    (when (member key seen)
+      (%scan-fail s "SvcParam ~a given twice" (%svc-key-text key)))
+    (setf (%scanner-pos s) end)
+    (let ((parse (%svc-entry-parse (%svc-key-entry key)))
+          (next (%scan-peek s)))
+      (cond ((or (null next) (%blank-p next))
+             (values key (funcall parse key nil)))
+            ((char= next #\=)
+             (incf (%scanner-pos s))
+             (let ((after (%scan-peek s)))
+               (when (or (null after) (%blank-p after))
+                 (%scan-fail s "~a= has no value" name)))
+             (values key (funcall parse key (%scan-string s))))
+            (t (%scan-fail s "~s after SvcParam key ~a" next name))))))
+
+(defun %scan-svc-params (s)
+  "SvcParams text up to the end → an alist in the order given; a key twice is refused."
+  (let ((params '()))
+    (loop until (%scan-end-p s)
+          do (multiple-value-bind (key value) (%scan-svc-param s (mapcar #'car params))
+               (push (cons key value) params)))
+    (nreverse params)))
+
 (%define-field-kind :svc-params
   ;; the SvcParams up to the end of the RDATA
   :read #'%read-svc-params
@@ -339,6 +472,8 @@ What cannot be placed is left as given, for the encoder to refuse."
            (declare (ignore compress))
            (%write-svc-params w v))
   :text #'%svc-params-text
+  :parse
+  #'%scan-svc-params
   :coerce #'%coerce-svc-params
   :valid #'%svc-params-valid-p
   :what "SvcParams: known keys (codes up to 65535 for others) in increasing order, each once, with a value its key allows, every mandatory key present")

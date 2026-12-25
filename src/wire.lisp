@@ -10,7 +10,9 @@
 (defstruct (%reader (:constructor %make-reader (buf end)))
   (buf nil :type octets)
   (pos 0 :type fixnum)
-  (end 0 :type fixnum))
+  (end 0 :type fixnum)
+  ;; NIL: no message around the data, so no name may be compressed
+  (pointers t :type boolean))
 
 (defun %bad (r fmt &rest args)
   (error 'dns-format-error :offset (and r (%reader-pos r))
@@ -67,8 +69,10 @@ NIL a compression pointer is malformed (SVCB's TargetName, RFC 9460 §2.2)."
            (push (subseq buf (1+ pos) (+ pos 1 len)) labels)
            (incf pos (1+ len)))
           (3
-           (unless pointers
-             (%bad r "compression pointer in a name that is never compressed"))
+           (unless (and pointers (%reader-pointers r))
+             (%bad r (if pointers
+                         "compression pointer in RDATA with no message around it"
+                         "compression pointer in a name that is never compressed")))
            (when (> (+ pos 2) limit)
              (%bad r "compression pointer runs past the end"))
            (let ((target (logior (ash (ldb (byte 6 0) len) 8) (aref buf (1+ pos)))))
@@ -165,6 +169,20 @@ ignoring ASCII case, as in BIND and dnspython)."
     (loop for (slot) in layout
           for kind in kinds
           do (setf (slot-value r slot) (funcall (%field-kind-read kind) rd)))))
+
+(defun %record-from-rdata (class-name type name ttl rr-class octets)
+  "A record of CLASS-NAME from RDATA OCTETS alone, decoded as DECODE-MESSAGE decodes
+RDATA: offsets count from the RDATA's start, and any compression pointer is malformed."
+  (let* ((buf (coerce octets 'octets))
+         (length (length buf))
+         (rd (%make-reader buf length))
+         (record (make-instance class-name :name name :rr-type type :ttl ttl
+                                           :rr-class rr-class)))
+    (setf (%reader-pointers rd) nil)
+    (%read-rdata record rd length)
+    (unless (= (%reader-pos rd) length)
+      (%bad rd "~a RDATA has ~d octet~:p left over" type (- length (%reader-pos rd))))
+    record))
 
 ;;; --- records and messages ---------------------------------------------------------
 
