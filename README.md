@@ -268,7 +268,9 @@ resolvers.
   TTL; passes over designations whose backend is missing
   (`dns-designation-unsupported`). None usable: `dns-no-designation`,
   restart `use-plain-resolver`. The `ddr-resolver` lock is not recursive:
-  a MAKER that queries the same DDR resolver deadlocks. A replaced resolver
+  a MAKER that queries the same DDR resolver gets
+  `concurrency-protocol:lock-already-owned` (nothing is stored; query the
+  plain resolver instead). A replaced resolver
   is dropped, not closed.
 
 ## Tests
@@ -294,6 +296,8 @@ resolvers.
 
 ## Changes
 
+- 0.11.1: a MAKER that queries its own `ddr-resolver` signals
+  `concurrency-protocol:lock-already-owned` (documented as a deadlock) (#40).
 - 0.11.0: discovery of designated resolvers, RFC 9462
   (`discover-designated-resolvers`, `dns-designation`,
   `make-designated-resolver`, `make-ddr-resolver`) (#8).
