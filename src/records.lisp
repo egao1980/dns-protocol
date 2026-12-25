@@ -282,6 +282,16 @@ PARSE reads the value from presentation text (a scanner), the inverse of TEXT."
                     :valid (lambda (v) (typep v 'octets))
                     :what "an octet vector")
 
+(%define-field-kind :string-rest
+                    ;; one <character-string> to the end of the RDATA, no length octet
+                    :read (lambda (rd) (%read-rest rd))
+                    :write (lambda (w v &key compress) (declare (ignore compress)) (%wbytes w v))
+                    :text (lambda (v) (with-output-to-string (s) (%quote-string v s)))
+                    :parse (lambda (s) (or (%scan-string s) (%scan-fail s "no character-string")))
+                    :coerce #'%to-octets
+                    :valid (lambda (v) (typep v 'octets))
+                    :what "an octet vector")
+
 ;;; Record types. A layout is the list of (slot kind initarg compress) in
 ;;; RDATA order, the superclass's fields first.
 (defvar *record-layouts* (make-hash-table :test 'eq))
@@ -306,7 +316,8 @@ PARSE reads the value from presentation text (a scanner), the inverse of TEXT."
   "Define record class NAME for TYPE (keyword, code or text; NIL for a class
 other record types build on) from its RDATA layout, in wire order. Each spec is
 (SLOT KIND &key ACCESSOR INITARG INITFORM COMPRESS DOCUMENTATION); KIND is one of :U8
-:U16 :U32 :NAME :IPV4 :IPV6 :STRINGS (character-strings to the end) :OCTETS
+:U16 :U32 :NAME :IPV4 :IPV6 :STRINGS (character-strings to the end) :STRING-REST
+(one character-string to the end, no length octet: URI's target) :OCTETS
 (the rest of the RDATA) :UNCOMPRESSED-NAME (never compressed, a compression
 pointer refused on read: SVCB's TargetName) :SVC-PARAMS (SVCB SvcParams to the
 end, an alist in key order). ACCESSOR defaults to NAME without -RECORD, a hyphen

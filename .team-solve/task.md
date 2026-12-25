@@ -1,20 +1,21 @@
 ---
 system: dns-protocol
 test-system: dns-protocol/tests
-brief: docs/brief-record-from-text.md
+brief: docs/brief-string-rest.md
 ---
 
-A typed record from presentation text or RDATA octets (dns-protocol#37), for
-dns-backend-system's ABCL JNDI reader.
+The `:string-rest` field kind for `define-record-type` (dns-protocol#44): one
+character-string to the end of the RDATA, no length octet (URI target, RFC
+7553), with presentation text both ways so `parse-record-text` reads back
+what `record-text` prints.
 
-Implement what `docs/brief-record-from-text.md` specifies: `make-record`'s
-`:text` and `:rdata` keys and the exported `parse-record-text`, in
-`src/records.lisp` / `src/wire.lisp` / `src/svcb.lisp` (each field kind and
-SvcParam key gets the inverse of its text). Export `parse-record-text`,
-docstrings. Bump the version to the next minor (0.12.0, or 0.13.0 if #36 is
-already released); README section, drop the out-of-scope line, changelog.
+Implement what `docs/brief-string-rest.md` specifies, in `src/records.lisp`
+next to the `:strings` and `:octets` kinds (reuse their scanner and quoting),
+and list the kind in `define-record-type`'s docstring. Bump the version to
+0.14.0; README (the kind in the `define-record-type` text) and a changelog
+line.
 
-`tests/record-text-test.lisp` is the spec (94 failing cases at contract time,
-counting each parametrized case; the other 144 pass and stay green). The
-tests call `parse-record-text` unqualified: it must be exported from
-`dns-protocol`.
+`tests/string-rest-test.lisp` is the spec (19 failing cases at contract time,
+counting each parametrized case; the other 246 pass and stay green). The test
+type `test-target-record` (code 65284) is defined in that file inside a
+`handler-case`, so until the kind exists each case fails on its own.

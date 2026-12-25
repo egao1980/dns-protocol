@@ -1,5 +1,5 @@
 (defsystem "dns-protocol"
-  :version "0.13.0"
+  :version "0.14.0"
   :description "DNS for cl-stack: record queries (A, AAAA, MX, TXT, SRV, CNAME, PTR, NS, SOA, SVCB, HTTPS), strict wire codec, resolver protocol, conditions"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -62,6 +62,7 @@
                (:file "lifetime-test")
                (:file "ddr-test")
                (:file "record-text-test")
+               (:file "string-rest-test")
                (:file "parity-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
