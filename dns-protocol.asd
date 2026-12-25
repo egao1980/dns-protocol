@@ -61,6 +61,7 @@
                (:file "stale-test")
                (:file "lifetime-test")
                (:file "ddr-test")
+               (:file "record-text-test")
                (:file "parity-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)

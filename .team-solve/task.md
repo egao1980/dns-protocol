@@ -1,21 +1,20 @@
 ---
 system: dns-protocol
 test-system: dns-protocol/tests
-brief: docs/brief-response-lifetime.md
+brief: docs/brief-record-from-text.md
 ---
 
-A public hook for a backend to lower one answer's cache lifetime
-(dns-protocol#36, for DoH max-age, dns-backend-doh#5) in dns-protocol 0.12.0.
+A typed record from presentation text or RDATA octets (dns-protocol#37), for
+dns-backend-system's ABCL JNDI reader.
 
-Implement what `docs/brief-response-lifetime.md` specifies in `src/cache.lisp`:
-the exported generic `resolver-response-lifetime (resolver query response
-lifetime)` with its default method on `dns-resolver` (returns LIFETIME), called
-by the cache before it stores a response the cache rule would keep; the cache
-keeps `(min result lifetime)`, stores nothing for NIL or an integer <= 0, and
-signals `type-error` (datum the value, expected type `(or null integer)`) for
-anything else. Export the symbol, docstring it. Bump the version to 0.12.0;
-README section and changelog line.
+Implement what `docs/brief-record-from-text.md` specifies: `make-record`'s
+`:text` and `:rdata` keys and the exported `parse-record-text`, in
+`src/records.lisp` / `src/wire.lisp` / `src/svcb.lisp` (each field kind and
+SvcParam key gets the inverse of its text). Export `parse-record-text`,
+docstrings. Bump the version to the next minor (0.12.0, or 0.13.0 if #36 is
+already released); README section, drop the out-of-scope line, changelog.
 
-`tests/lifetime-test.lisp` is the spec (8 failing deftests at contract time;
-the other 143 pass and stay green). Do not define a DoH method here: that lands
-in dns-backend-doh (#5).
+`tests/record-text-test.lisp` is the spec (94 failing cases at contract time,
+counting each parametrized case; the other 144 pass and stay green). The
+tests call `parse-record-text` unqualified: it must be exported from
+`dns-protocol`.
