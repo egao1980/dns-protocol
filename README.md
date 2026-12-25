@@ -77,6 +77,36 @@ value lengths, the mandatory rules, a compressed TargetName) with
 `dns-format-error`; an AliasMode record with params decodes and keeps them
 (RFC 9460 §2.4.2). Base64 (ech) and UTF-8 (dohpath) come from encoding-protocol.
 
+### Records from text or RDATA octets *(0.13.0)*
+
+`make-record` also takes the data in presentation form (`:text`, the inverse of
+`rdata-text`) or as RDATA octets (`:rdata`), for every registered type and for
+types from `define-record-type` (each field kind reads its own text back).
+`parse-record-text` reads a whole master-file line, the inverse of
+`record-text`.
+
+```lisp
+(dns-protocol:make-record :mx "example.com" :text "10 mail.example.com.")
+(dns-protocol:make-record :https "example.com" :text "1 . alpn=h2,h3 port=8443")
+(dns-protocol:make-record :a "example.com" :rdata #(192 0 2 1))
+(dns-protocol:make-record 65282 "example.com" :text "\\# 3 abcdef")   ; RFC 3597
+(dns-protocol:parse-record-text "example.com. 300 IN MX 10 mail.example.com.")
+```
+
+- Text is one line: words split by blanks, quoted or bare character-strings
+  (`\"`, `\\`, `\X`, `\DDD`), hex for `:octets`, SvcParams as RFC 9460
+  Appendix A writes them (any order, any case, `keyNNNN`). No parentheses,
+  `;` comments, `$ORIGIN`, `@` or TTL units; every name is absolute, the
+  final dot optional.
+- `\# LENGTH HEX` works for any type and is the only form for a type with no
+  layout.
+- Bad text signals `dns-syntax-error` (a `\#` form that does not decode keeps
+  the `dns-format-error` as its cause). Bad octets signal `dns-format-error`
+  with offsets from the RDATA start; a compression pointer is refused.
+- `:text`, `:rdata` and field initargs exclude each other
+  (`dns-syntax-error`); a `:text` that is not a string or `:rdata` that is not
+  a vector of octets is a `type-error`.
+
 `resolve` follows CNAMEs in the answer and applies the resolver's search list
 (`:search nil` turns it off).
 A candidate that exists with no records of the type (NODATA) does not end the
@@ -309,13 +339,14 @@ resolvers.
 
 - An OS resolver backend (getaddrinfo / res_query / DnsQuery).
 - DNSSEC validation; record types beyond the list above decode as `generic-record`.
-- Presentation-format parsing of records (SVCB `from_text` included).
 - IDNA: convert internationalized names to A-labels first (`cl-stack-idna`).
 - Serve-stale extras: RFC 8767's client-response timer (stale before the
   resolver gives up), the failure-recheck timer, EDE code 3 in the reply.
 
 ## Changes
 
+- 0.13.0: records from presentation text or RDATA octets: `make-record`
+  `:text` and `:rdata`, `parse-record-text` (#37).
 - 0.12.0: `resolver-response-lifetime`, a backend lowers one answer's cache
   lifetime (#36).
 - 0.11.1: a MAKER that queries its own `ddr-resolver` signals
