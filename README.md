@@ -296,6 +296,8 @@ resolvers.
 
 ## Changes
 
+- 0.11.1: a MAKER that queries its own `ddr-resolver` signals
+  `concurrency-protocol:lock-already-owned` (documented as a deadlock) (#40).
 - 0.11.0: discovery of designated resolvers, RFC 9462
   (`discover-designated-resolvers`, `dns-designation`,
   `make-designated-resolver`, `make-ddr-resolver`) (#8).
